@@ -1,0 +1,112 @@
+name: Image to 3D Asset
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "input/*.png"
+      - "input/*.jpg"
+      - "input/*.jpeg"
+      - "input/*.webp"
+      - "input/*.PNG"
+      - "input/*.JPG"
+      - "input/*.JPEG"
+      - "input/*.WEBP"
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: "3D Space backend (triposr = fast, hunyuan21 = best textured PBR, triposg = fast geometry)"
+        required: true
+        type: choice
+        default: triposr
+        options:
+          - triposr
+          - hunyuan21
+          - triposg
+      remove_bg:
+        description: "Automatically remove image background"
+        required: false
+        type: boolean
+        default: true
+      resolution:
+        description: "Mesh resolution (TripoSR: 128-320, Hunyuan3D: 128-512)"
+        required: false
+        type: string
+        default: "256"
+      simplify_mesh:
+        description: "Reduce triangle count (used by hunyuan21 and triposg)"
+        required: false
+        type: boolean
+        default: false
+      target_faces:
+        description: "Target triangle count when simplifying (e.g. 5000-10000 for mobile games)"
+        required: false
+        type: string
+        default: "10000"
+      force_rebuild:
+        description: "Regenerate .glb even if download/<name>.glb already exists"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: image-to-3d-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate-3d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "requirements.txt"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Generate 3D models into download/
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MODEL_BACKEND: ${{ inputs.backend || 'triposr' }}
+          REMOVE_BG: ${{ inputs.remove_bg == false && 'false' || 'true' }}
+          RESOLUTION: ${{ inputs.resolution || '256' }}
+          SIMPLIFY_MESH: ${{ inputs.simplify_mesh == true && 'true' || 'false' }}
+          TARGET_FACES: ${{ inputs.target_faces || '10000' }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild == true && 'true' || 'false' }}
+        run: python generate_3d.py
+
+      - name: Commit generated 3D assets to download/
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add download/
+          if git diff --cached --quiet; then
+            echo "No new 3D assets to commit."
+            exit 0
+          fi
+          git commit -m "Add generated 3D assets to download/ [skip ci]"
+          git push origin main
+
+      - name: Upload download/ folder as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3d-models-download
+          path: |
+            download/*.glb
+            download/*.obj
+          if-no-files-found: ignore
