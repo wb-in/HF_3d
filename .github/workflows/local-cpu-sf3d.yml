@@ -125,13 +125,19 @@ jobs:
       - name: Run Stable Fast 3D locally on CPU
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          TEXTURE_RESOLUTION: ${{ inputs.texture_resolution || '512' }}
-          REMESH_OPTION: ${{ inputs.remesh_option || 'none' }}
-          TARGET_VERTEX_COUNT: ${{ inputs.target_vertex_count || '-1' }}
-          REMOVE_BG: ${{ inputs.remove_bg == false && 'false' || 'true' }}
-          FORCE_REBUILD: ${{ inputs.force_rebuild == true && 'true' || 'false' }}
-          CACHE_ONLY: ${{ inputs.cache_only == true && 'true' || 'false' }}
+          RAW_TEX: ${{ inputs.texture_resolution }}
+          RAW_REMESH: ${{ inputs.remesh_option }}
+          RAW_VERTS: ${{ inputs.target_vertex_count }}
+          RAW_REMOVE_BG: ${{ inputs.remove_bg }}
+          RAW_FORCE: ${{ inputs.force_rebuild }}
+          RAW_CACHE_ONLY: ${{ inputs.cache_only }}
         run: |
+          export TEXTURE_RESOLUTION="${RAW_TEX:-512}"
+          export REMESH_OPTION="${RAW_REMESH:-none}"
+          export TARGET_VERTEX_COUNT="${RAW_VERTS:--1}"
+          if [ "$RAW_REMOVE_BG" = "false" ]; then export REMOVE_BG="false"; else export REMOVE_BG="true"; fi
+          if [ "$RAW_FORCE" = "true" ]; then export FORCE_REBUILD="true"; else export FORCE_REBUILD="false"; fi
+          if [ "$RAW_CACHE_ONLY" = "true" ]; then export CACHE_ONLY="true"; else export CACHE_ONLY="false"; fi
           source .sf3d_venv/bin/activate
           python run_sf3d_cpu.py
 
