@@ -53,6 +53,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: local-cpu-triposr-${{ github.ref }}
@@ -141,3 +143,12 @@ jobs:
           name: 3d-models-local-triposr
           path: download/*.glb
           if-no-files-found: ignore
+
+  deploy-preview:
+    if: success() && inputs.cache_only != true
+    needs: triposr-cpu
+    uses: ./.github/workflows/deploy-pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
