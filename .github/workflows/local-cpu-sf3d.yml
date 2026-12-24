@@ -146,7 +146,11 @@ jobs:
             exit 0
           fi
           git commit -m "Add local CPU SF3D 3D assets to download/"
-          git push origin main
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin main && git push origin main && break
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
 
       - name: Upload download/ folder as artifact
         if: always() && inputs.cache_only != true
