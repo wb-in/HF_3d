@@ -145,7 +145,7 @@ jobs:
             echo "No new SF3D assets to commit."
             exit 0
           fi
-          git commit -m "Add local CPU SF3D 3D assets to download/ [skip ci]"
+          git commit -m "Add local CPU SF3D 3D assets to download/"
           git push origin main
 
       - name: Upload download/ folder as artifact
