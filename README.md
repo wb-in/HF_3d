@@ -1,34 +1,32 @@
-# HF_3d — Upload PNG, Download 3D Model (.glb)
+# HF_3d — Local CPU 3D Pipeline + HF Heavy GPU Fallback
 
-Upload a 2D image into **`input/`** on GitHub. A GitHub Action automatically sends it to a live Hugging Face ZeroGPU 3D Space and saves the finished **`.glb`** 3D model into **`download/`** (and also attaches it as a downloadable Actions Artifact).
+This repo gives you **two separate lanes**:
 
-## 1. One-Time Setup: Add Your Hugging Face Token
-1. Go to **Settings → Secrets and variables → Actions → New repository secret**.
-2. Name: `HF_TOKEN`
-3. Value: your Hugging Face **Read** token (`hf_...`).
+1. **Default Automatic Lane — Local CPU on GitHub Actions (`Local CPU 3D (TripoSR)`)**
+   - Runs **100% inside GitHub Actions CPU** (fits inside ~14–16 GB RAM, uses GitHub's 10 GB Actions cache for weights & packages).
+   - No Hugging Face GPU Space quota needed!
+   - Triggers **automatically** whenever you upload a `.png` / `.jpg` / `.webp` into **`input/`**.
+   - Saves `<image-name>.glb` into **`download/`** (and attaches it as a workflow artifact).
+   - Uses **TripoSR** (`stabilityai/TripoSR`, MIT license, ungated) with `torchmcubes` cleanly replaced by prebuilt `scikit-image` marching cubes so there are no C++/CUDA compile errors, plus optional mobile-friendly triangle reduction (`fast-simplification`).
 
-Without `HF_TOKEN`, calls still run anonymously on a smaller shared daily ZeroGPU quota (~2 min/day). Adding `HF_TOKEN` gives your account's full daily free quota (~5 min/day) and better queue priority.
+2. **Manual Heavy Lane — Hugging Face ZeroGPU (`HF Heavy 3D (ZeroGPU)`)**
+   - For heavier, sharper, textured PBR assets that would be too slow on CPU.
+   - Trigger manually under **Actions → HF Heavy 3D (ZeroGPU) → Run workflow** and pick:
+     - `hunyuan21` (`tencent/Hunyuan3D-2.1`) — best geometry + textures
+     - `triposg` (`VAST-AI/TripoSG`) — fast geometry + optional face reduction
+     - `triposr` (`Pheerakarn/TripoSR`) — live ZeroGPU mirror
 
-## 2. Generate a 3D Model
-1. Open the **`input/`** folder on GitHub.
-2. Click **Add file → Upload files**, drop a tightly cropped `.png` (or `.jpg` / `.webp`), and commit to `main`.
-3. Wait ~1–2 minutes for **Actions → Image to 3D Asset** to turn green.
-4. Open the **`download/`** folder and download your `<image-name>.glb` file (or grab it from the workflow run's **Artifacts** section).
+## Quick Start
+1. Open **`input/`** → **Add file → Upload files** → drop a tightly cropped `.png` of your object → commit to `main`.
+2. Open **Actions → Local CPU 3D (TripoSR)** and wait for the green checkmark.
+   - First run downloads & caches CPU PyTorch + TripoSR weights (~3.5 GB total), so it takes longer.
+   - Later runs restore the cache in ~30 seconds and run inference directly.
+3. Open **`download/`** to grab your `<name>.glb` file (or download from **Artifacts**).
 
-## 3. Switch 3D Model Backends (Manual Run)
-Go to **Actions → Image to 3D Asset → Run workflow** to pick a backend:
-- **`triposr`** (default) — `Pheerakarn/TripoSR` (fast ZeroGPU mirror). Note: the official `stabilityai/TripoSR` Space is currently in `RUNTIME_ERROR` on Hugging Face, so this setup points to a live working ZeroGPU copy.
-- **`hunyuan21`** — `tencent/Hunyuan3D-2.1` (slower, noticeably higher quality with textures and optional triangle reduction via `simplify_mesh` + `target_faces`).
-- **`triposg`** — `VAST-AI/TripoSG` (fast geometry generation with optional face simplification).
+## Optional Secret (`HF_TOKEN`)
+- Local CPU TripoSR is **ungated** and works without a token, though adding a Hugging Face **Read** token under **Settings → Secrets and variables → Actions → `HF_TOKEN`** avoids Hub rate limits and unlocks 5 min/day ZeroGPU quota for the **HF Heavy 3D** workflow.
 
-You can also override the Space ID anytime by setting the `SPACE_ID` environment variable when running `generate_3d.py` locally:
-
-```bash
-pip install -r requirements.txt
-export HF_TOKEN="hf_your_token_here"
-python generate_3d.py --backend hunyuan21 --simplify true --target-faces 5000
-```
-
-## Notes
-- Because this repository is **private**, GitHub Actions uses your monthly free minutes quota (2,000 min/month on Free accounts). Public repos get unlimited standard minutes.
-- Existing `.glb` files in `download/` are skipped automatically unless you run manually with `force_rebuild` checked.
+## Honest Limits
+- Because this repo is **private**, GitHub Actions minutes count against your monthly free quota (2,000 min/month on Free accounts; public repos have unlimited standard minutes).
+- TripoSR on CPU produces **vertex-colored** `.glb` meshes (good for props and prototypes), not baked PBR texture maps. Use **HF Heavy 3D (`hunyuan21`)** when you want crisp textured PBR assets.
+- GitHub evicts unused Actions caches after 7 days, so if you go more than a week between runs, the next run will re-download the cached weights.
