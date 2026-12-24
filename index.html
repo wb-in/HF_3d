@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HF_3d — 3D Asset Preview &amp; Download</title>
+  <title>HF_3d Studio — Upload, Generate, Preview &amp; Download 3D Models</title>
   <link rel="stylesheet" href="styles.css" />
   <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
 </head>
@@ -13,22 +13,32 @@
       <div class="logo" aria-hidden="true">3D</div>
       <div>
         <h1>HF_3d Studio</h1>
-        <p class="subtitle">Preview &amp; download generated .glb assets</p>
+        <p class="subtitle">Image → 3D .GLB · TripoSR &amp; SF3D on GitHub CPU</p>
       </div>
     </div>
 
     <div class="topbar-actions">
-      <label class="btn btn-secondary" for="localFileInput" title="Preview any .glb file from your device">
-        Open local .glb
+      <button id="connectTokenBtn" type="button" class="btn btn-secondary">
+        <span id="tokenDot" class="status-dot offline" aria-hidden="true"></span>
+        <span id="tokenLabel">Connect GitHub</span>
+      </button>
+      <label class="btn btn-ghost" for="localFileInput" title="Preview any .glb file from your device">
+        Open .glb
       </label>
       <input id="localFileInput" type="file" accept=".glb,.gltf" hidden />
-      <a class="btn btn-primary" href="https://github.com/wb-in/HF_3d/upload/main/input" target="_blank" rel="noopener">
-        Upload PNG
-      </a>
+      <button id="openUploadBtn" type="button" class="btn btn-primary">
+        + New 3D Model
+      </button>
     </div>
   </header>
 
+  <!-- Live Generation Progress Banner -->
+  <section id="jobsStrip" class="jobs-strip hidden" aria-label="Active 3D generation jobs">
+    <div id="jobsList" class="jobs-list"></div>
+  </section>
+
   <main class="layout">
+    <!-- Left: Interactive 3D Stage -->
     <section class="viewer-panel" aria-label="3D Model Preview">
       <div id="stage" class="stage bg-dark">
         <model-viewer
@@ -52,14 +62,11 @@
           <div class="empty-icon" aria-hidden="true">&#9645;</div>
           <h2>No 3D models yet</h2>
           <p>
-            Upload a cropped <strong>.png</strong> into <code>input/</code> on GitHub.
-            TripoSR runs automatically on GitHub CPU and your <strong>.glb</strong>
-            appears right here for preview &amp; download.
+            Click <strong>+ New 3D Model</strong> to upload a cropped PNG/JPG and generate
+            a <strong>.glb</strong> right in your browser, or drop a local <strong>.glb</strong> here to preview.
           </p>
           <div class="empty-actions">
-            <a class="btn btn-primary" href="https://github.com/wb-in/HF_3d/upload/main/input" target="_blank" rel="noopener">
-              Upload first PNG
-            </a>
+            <button id="emptyUploadBtn" type="button" class="btn btn-primary">+ New 3D Model</button>
             <label class="btn btn-secondary" for="localFileInput">Preview a local .glb</label>
           </div>
         </div>
@@ -70,7 +77,18 @@
         </div>
 
         <div id="dropHint" class="drop-hint hidden">Drop .glb file to preview</div>
-        <div id="loadingBadge" class="loading-badge hidden">Loading 3D mesh…</div>
+
+        <!-- Real mesh load % progress -->
+        <div id="loadingOverlay" class="loading-overlay hidden">
+          <div class="loading-row">
+            <span id="loadingText">Loading 3D mesh…</span>
+            <span id="loadingPct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="loadingBar" class="progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
         <div id="errorBanner" class="error-banner hidden" role="alert"></div>
       </div>
 
@@ -84,6 +102,9 @@
         </div>
 
         <div class="download-group">
+          <button id="deleteSelectedBtn" type="button" class="btn btn-danger-ghost hidden" title="Delete this 3D model">
+            Delete
+          </button>
           <a id="githubLink" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">GitHub</a>
           <a id="downloadBtn" class="btn btn-accent disabled" href="#" download aria-disabled="true">
             Download .glb
@@ -110,30 +131,217 @@
       </div>
     </section>
 
-    <aside class="library-panel" aria-label="Generated Models">
-      <div class="library-header">
-        <div class="library-title-row">
-          <h2>Generated Models</h2>
-          <span id="modelCount" class="count-pill">0</span>
+    <!-- Right: Sidebar Tabs (Models | Queue & History) -->
+    <aside class="library-panel" aria-label="Studio Sidebar">
+      <div class="sidebar-tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="models">
+          Models <span id="modelCount" class="count-pill">0</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="jobs">
+          Jobs <span id="activeJobsCount" class="count-pill">0</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="inputs">
+          Inputs <span id="inputCount" class="count-pill">0</span>
+        </button>
+      </div>
+
+      <!-- Tab: Models -->
+      <div id="tabModels" class="tab-pane active">
+        <div class="toolbar-row">
+          <input id="searchInput" class="search-input" type="search" placeholder="Search models…" autocomplete="off" />
+          <button id="refreshBtn" type="button" class="icon-btn" title="Refresh from GitHub" aria-label="Refresh">↻</button>
         </div>
-        <a class="text-link" href="https://github.com/wb-in/HF_3d/actions" target="_blank" rel="noopener">Actions status ↗</a>
+
+        <div id="filterPills" class="filter-pills" role="tablist" aria-label="Filter by engine">
+          <button type="button" class="filter-pill active" data-filter="all">All</button>
+          <button type="button" class="filter-pill" data-filter="TripoSR">TripoSR</button>
+          <button type="button" class="filter-pill" data-filter="SF3D">SF3D</button>
+          <button type="button" class="filter-pill" data-filter="Other">Other</button>
+        </div>
+
+        <div id="modelList" class="model-list"></div>
       </div>
 
-      <input id="searchInput" class="search-input" type="search" placeholder="Search models…" autocomplete="off" />
-
-      <div id="filterPills" class="filter-pills" role="tablist" aria-label="Filter by engine">
-        <button type="button" class="filter-pill active" data-filter="all">All</button>
-        <button type="button" class="filter-pill" data-filter="TripoSR">TripoSR</button>
-        <button type="button" class="filter-pill" data-filter="SF3D">SF3D</button>
-        <button type="button" class="filter-pill" data-filter="Other">Other</button>
+      <!-- Tab: Jobs -->
+      <div id="tabJobs" class="tab-pane">
+        <div class="pane-head">
+          <p class="pane-hint">Live progress from GitHub Actions</p>
+          <button id="refreshJobsBtn" type="button" class="icon-btn" title="Refresh jobs" aria-label="Refresh jobs">↻</button>
+        </div>
+        <div id="historyJobsList" class="history-list"></div>
       </div>
 
-      <div id="modelList" class="model-list"></div>
+      <!-- Tab: Inputs -->
+      <div id="tabInputs" class="tab-pane">
+        <div class="pane-head">
+          <p class="pane-hint">Run SF3D or HF Heavy on uploaded images</p>
+          <button id="inputsUploadBtn" type="button" class="text-link-btn">+ Upload</button>
+        </div>
+        <div id="inputsList" class="inputs-list"></div>
+      </div>
 
       <p id="updatedAt" class="updated-at"></p>
     </aside>
   </main>
 
+  <!-- Modal: Upload Image & Generate 3D -->
+  <div id="uploadModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="uploadModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="uploadModalTitle">Create 3D Model</h2>
+        <button type="button" class="icon-btn modal-close" data-close="uploadModal" aria-label="Close">✕</button>
+      </div>
+
+      <div id="uploadAuthWarning" class="callout callout-warn hidden">
+        Connect your GitHub token first so the app can upload images and start generation.
+        <button id="uploadConnectBtn" type="button" class="text-link-btn">Connect now →</button>
+      </div>
+
+      <label id="imageDropZone" class="image-dropzone" for="imageFileInput">
+        <input id="imageFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+        <img id="uploadPreviewImg" class="upload-preview hidden" src="" alt="Selected input preview" />
+        <div id="uploadDropPrompt" class="drop-prompt">
+          <span class="drop-icon">↑</span>
+          <strong>Choose or drop an image</strong>
+          <small>PNG, JPG, or WebP · Tightly cropped object works best</small>
+        </div>
+      </label>
+
+      <div id="uploadFileMeta" class="file-meta hidden"></div>
+
+      <label class="field">
+        <span class="field-label">Model name</span>
+        <input id="modelNameInput" class="text-input" type="text" placeholder="e.g. dragon_sword" maxlength="48" />
+        <span class="field-hint">Saved as <code>input/&lt;name&gt;.png</code> → <code>download/&lt;name&gt;.glb</code></span>
+      </label>
+
+      <div class="field">
+        <span class="field-label">3D Engine</span>
+        <div class="engine-grid">
+          <label class="engine-card active">
+            <input type="radio" name="engineChoice" value="both" checked />
+            <strong>TripoSR + SF3D</strong>
+            <small>Both CPU models in parallel (compare side-by-side)</small>
+          </label>
+          <label class="engine-card">
+            <input type="radio" name="engineChoice" value="triposr" />
+            <strong>TripoSR only</strong>
+            <small>Faster · vertex-colored .glb</small>
+          </label>
+        </div>
+      </div>
+
+      <div id="sf3dOptionsRow" class="options-row">
+        <label class="field">
+          <span class="field-label">SF3D Texture</span>
+          <select id="sf3dTexRes" class="select-input">
+            <option value="512" selected>512 px (faster, safer RAM)</option>
+            <option value="1024">1024 px (sharper, slower)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">SF3D Remesh</span>
+          <select id="sf3dRemesh" class="select-input">
+            <option value="none" selected>None (fastest)</option>
+            <option value="triangle">Triangle</option>
+            <option value="quad">Quad</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="uploadProgressWrap" class="upload-progress-wrap hidden">
+        <div class="loading-row">
+          <span id="uploadProgressLabel">Uploading image…</span>
+          <span id="uploadProgressPct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="uploadProgressBar" class="progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div id="uploadError" class="inline-error hidden" role="alert"></div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="uploadModal">Cancel</button>
+        <button id="startGenerateBtn" type="button" class="btn btn-primary" disabled>
+          Upload &amp; Generate
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Connect GitHub Token -->
+  <div id="tokenModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tokenModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="tokenModalTitle">Connect GitHub Token</h2>
+        <button type="button" class="icon-btn modal-close" data-close="tokenModal" aria-label="Close">✕</button>
+      </div>
+
+      <p class="modal-copy">
+        Your token stays <strong>only in your browser</strong> and calls GitHub directly to upload images, start SF3D/HF jobs, and delete models. Nothing is stored in the repo.
+      </p>
+      <p class="modal-copy small">
+        Required fine-grained permissions on <code>wb-in/HF_3d</code>: <strong>Contents (Read &amp; write)</strong> and <strong>Actions (Read &amp; write)</strong>.
+      </p>
+
+      <div id="connectedBox" class="connected-box hidden">
+        <img id="connectedAvatar" class="avatar" src="" alt="" />
+        <div class="connected-info">
+          <strong id="connectedUser">@user</strong>
+          <small id="connectedPerms">Ready to upload &amp; delete</small>
+        </div>
+        <button id="disconnectTokenBtn" type="button" class="btn btn-danger-ghost">Disconnect</button>
+      </div>
+
+      <label class="field">
+        <span class="field-label">GitHub Personal Access Token</span>
+        <input id="tokenInput" class="text-input" type="password" placeholder="github_pat_... or ghp_..." autocomplete="off" />
+      </label>
+
+      <label class="checkbox-row">
+        <input id="rememberTokenChk" type="checkbox" checked />
+        <span>Remember on this device (uncheck to clear when tab closes)</span>
+      </label>
+
+      <div id="tokenError" class="inline-error hidden" role="alert"></div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="tokenModal">Close</button>
+        <button id="saveTokenBtn" type="button" class="btn btn-primary">Verify &amp; Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Delete Confirmation -->
+  <div id="deleteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="deleteModalTitle">Delete 3D Model?</h2>
+        <button type="button" class="icon-btn modal-close" data-close="deleteModal" aria-label="Close">✕</button>
+      </div>
+
+      <p class="modal-copy">
+        This permanently removes <strong id="deleteFilename">model.glb</strong> from <code>download/</code> in GitHub.
+      </p>
+
+      <label id="deleteSourceRow" class="checkbox-row hidden">
+        <input id="deleteSourceChk" type="checkbox" />
+        <span>Also delete source image <code id="deleteSourceName">input/model.png</code></span>
+      </label>
+
+      <div id="deleteError" class="inline-error hidden" role="alert"></div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="deleteModal">Cancel</button>
+        <button id="confirmDeleteBtn" type="button" class="btn btn-danger">Delete Model</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="github-api.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
