@@ -40,8 +40,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
   group: hf-heavy-3d-${{ github.ref }}
@@ -101,11 +99,3 @@ jobs:
             download/*.obj
           if-no-files-found: ignore
 
-  deploy-preview:
-    if: success()
-    needs: generate-3d-hf
-    uses: ./.github/workflows/deploy-pages.yml
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
