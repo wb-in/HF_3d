@@ -45,12 +45,17 @@ on:
         required: false
         type: boolean
         default: false
+      cache_only:
+        description: "Only download & cache TripoSR weights without generating meshes"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: local-cpu-3d-${{ github.ref }}
+  group: local-cpu-triposr-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -113,9 +118,11 @@ jobs:
           SIMPLIFY_MESH: ${{ inputs.simplify_mesh == false && 'false' || 'true' }}
           TARGET_FACES: ${{ inputs.target_faces || '10000' }}
           FORCE_REBUILD: ${{ inputs.force_rebuild == true && 'true' || 'false' }}
+          CACHE_ONLY: ${{ inputs.cache_only == true && 'true' || 'false' }}
         run: python run_triposr_cpu.py
 
       - name: Commit generated .glb assets to download/
+        if: inputs.cache_only != true
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -128,9 +135,9 @@ jobs:
           git push origin main
 
       - name: Upload download/ folder as artifact
-        if: always()
+        if: always() && inputs.cache_only != true
         uses: actions/upload-artifact@v4
         with:
-          name: 3d-models-local-cpu
+          name: 3d-models-local-triposr
           path: download/*.glb
           if-no-files-found: ignore
