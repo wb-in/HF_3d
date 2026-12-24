@@ -1,0 +1,157 @@
+name: Local CPU 3D (SF3D)
+
+on:
+  workflow_dispatch:
+    inputs:
+      texture_resolution:
+        description: "Baked texture resolution (512 = safer RAM on CPU, 1024 = sharper/heavier)"
+        required: false
+        type: choice
+        default: "512"
+        options:
+          - "512"
+          - "1024"
+      remesh_option:
+        description: "Remesh topology (none = fastest/lowest RAM, triangle/quad = slower CPU remesh)"
+        required: false
+        type: choice
+        default: "none"
+        options:
+          - "none"
+          - "triangle"
+          - "quad"
+      target_vertex_count:
+        description: "Target vertex count when remeshing (-1 = default/no limit)"
+        required: false
+        type: string
+        default: "-1"
+      remove_bg:
+        description: "Automatically remove image background (rembg CPU)"
+        required: false
+        type: boolean
+        default: true
+      force_rebuild:
+        description: "Regenerate _sf3d.glb even if it already exists in download/"
+        required: false
+        type: boolean
+        default: false
+      cache_only:
+        description: "Only compile, download & cache SF3D (ready for instant future runs)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: local-cpu-sf3d-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sf3d-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      HF_HOME: ${{ github.workspace }}/.cache/huggingface_sf3d
+      U2NET_HOME: ${{ github.workspace }}/.cache/u2net
+      SF3D_USE_CPU: "1"
+      USE_CUDA: "0"
+      USE_METAL: "0"
+      USE_NATIVE_ARCH: "0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Ensure sufficient free disk space for SF3D cache
+        run: |
+          AVAIL_GB=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -n 1 | tr -dc '0-9')
+          echo "Available disk before cleanup: ${AVAIL_GB} GB"
+          if [ "$AVAIL_GB" -lt 20 ]; then
+            echo "Freeing unused runner toolchains (.NET, GHC, Android SDK)..."
+            sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost || true
+            df -h "$GITHUB_WORKSPACE"
+          fi
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache SF3D source code
+        uses: actions/cache@v4
+        with:
+          path: .sf3d_src
+          key: sf3d-src-v1
+
+      - name: Clone SF3D source (if not cached)
+        run: |
+          if [ ! -d ".sf3d_src/sf3d" ]; then
+            rm -rf .sf3d_src
+            git clone --depth 1 https://github.com/Stability-AI/stable-fast-3d.git .sf3d_src
+          else
+            echo "Using cached .sf3d_src"
+          fi
+
+      - name: Cache compiled SF3D CPU virtualenv (PyTorch + texture_baker + uv_unwrapper)
+        id: cache-sf3d-venv
+        uses: actions/cache@v4
+        with:
+          path: .sf3d_venv
+          key: sf3d-cpu-venv-v1-py311-${{ hashFiles('requirements-sf3d-cpu.txt') }}
+
+      - name: Build SF3D CPU virtualenv (if not cached)
+        if: steps.cache-sf3d-venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .sf3d_venv
+          source .sf3d_venv/bin/activate
+          python -m pip install --upgrade "pip" "setuptools==69.5.1" "wheel"
+          pip install "torch==2.4.1" "torchvision==0.19.1" --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-sf3d-cpu.txt
+          USE_CUDA=0 USE_METAL=0 USE_NATIVE_ARCH=0 pip install --no-build-isolation --no-deps ./.sf3d_src/texture_baker ./.sf3d_src/uv_unwrapper
+
+      - name: Cache SF3D, DINOv2-large, and rembg weights
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/huggingface_sf3d
+            .cache/u2net
+          key: sf3d-cpu-weights-v1
+
+      - name: Run Stable Fast 3D locally on CPU
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          TEXTURE_RESOLUTION: ${{ inputs.texture_resolution || '512' }}
+          REMESH_OPTION: ${{ inputs.remesh_option || 'none' }}
+          TARGET_VERTEX_COUNT: ${{ inputs.target_vertex_count || '-1' }}
+          REMOVE_BG: ${{ inputs.remove_bg == false && 'false' || 'true' }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild == true && 'true' || 'false' }}
+          CACHE_ONLY: ${{ inputs.cache_only == true && 'true' || 'false' }}
+        run: |
+          source .sf3d_venv/bin/activate
+          python run_sf3d_cpu.py
+
+      - name: Commit generated SF3D .glb assets to download/
+        if: inputs.cache_only != true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add download/
+          if git diff --cached --quiet; then
+            echo "No new SF3D assets to commit."
+            exit 0
+          fi
+          git commit -m "Add local CPU SF3D 3D assets to download/ [skip ci]"
+          git push origin main
+
+      - name: Upload download/ folder as artifact
+        if: always() && inputs.cache_only != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3d-models-local-sf3d
+          path: download/*_sf3d.glb
+          if-no-files-found: ignore
