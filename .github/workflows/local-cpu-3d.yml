@@ -19,7 +19,7 @@ on:
         description: "Marching cubes resolution (128 = fast, 192 = balanced, 256 = sharper/slower)"
         required: false
         type: choice
-        default: "192"
+        default: "256"
         options:
           - "128"
           - "160"
@@ -39,7 +39,7 @@ on:
         description: "Target triangle count when simplifying (e.g. 5000-10000)"
         required: false
         type: string
-        default: "10000"
+        default: "20000"
       force_rebuild:
         description: "Regenerate .glb even if download/<name>.glb already exists"
         required: false
@@ -113,13 +113,21 @@ jobs:
       - name: Run TripoSR locally on CPU
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          MC_RESOLUTION: ${{ inputs.mc_resolution || '192' }}
-          REMOVE_BG: ${{ inputs.remove_bg == false && 'false' || 'true' }}
-          SIMPLIFY_MESH: ${{ inputs.simplify_mesh == false && 'false' || 'true' }}
-          TARGET_FACES: ${{ inputs.target_faces || '10000' }}
-          FORCE_REBUILD: ${{ inputs.force_rebuild == true && 'true' || 'false' }}
-          CACHE_ONLY: ${{ inputs.cache_only == true && 'true' || 'false' }}
-        run: python run_triposr_cpu.py
+          RAW_RES: ${{ inputs.mc_resolution }}
+          RAW_REMOVE_BG: ${{ inputs.remove_bg }}
+          RAW_SIMPLIFY: ${{ inputs.simplify_mesh }}
+          RAW_FACES: ${{ inputs.target_faces }}
+          RAW_FORCE: ${{ inputs.force_rebuild }}
+          RAW_CACHE_ONLY: ${{ inputs.cache_only }}
+        run: |
+          export MC_RESOLUTION="${RAW_RES:-256}"
+          export TARGET_FACES="${RAW_FACES:-20000}"
+          if [ "$RAW_REMOVE_BG" = "false" ]; then export REMOVE_BG="false"; else export REMOVE_BG="true"; fi
+          if [ "$RAW_SIMPLIFY" = "false" ]; then export SIMPLIFY_MESH="false"; else export SIMPLIFY_MESH="true"; fi
+          if [ "$RAW_FORCE" = "true" ]; then export FORCE_REBUILD="true"; else export FORCE_REBUILD="false"; fi
+          if [ "$RAW_CACHE_ONLY" = "true" ]; then export CACHE_ONLY="true"; else export CACHE_ONLY="false"; fi
+          echo "Effective settings: MC_RESOLUTION=$MC_RESOLUTION REMOVE_BG=$REMOVE_BG SIMPLIFY_MESH=$SIMPLIFY_MESH TARGET_FACES=$TARGET_FACES FORCE_REBUILD=$FORCE_REBUILD"
+          python run_triposr_cpu.py
 
       - name: Commit generated .glb assets to download/
         if: inputs.cache_only != true
