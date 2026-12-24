@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HF_3d — 3D Asset Preview &amp; Download</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">3D</div>
+      <div>
+        <h1>HF_3d Studio</h1>
+        <p class="subtitle">Preview &amp; download generated .glb assets</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <label class="btn btn-secondary" for="localFileInput" title="Preview any .glb file from your device">
+        Open local .glb
+      </label>
+      <input id="localFileInput" type="file" accept=".glb,.gltf" hidden />
+      <a class="btn btn-primary" href="https://github.com/wb-in/HF_3d/upload/main/input" target="_blank" rel="noopener">
+        Upload PNG
+      </a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="viewer-panel" aria-label="3D Model Preview">
+      <div id="stage" class="stage bg-dark">
+        <model-viewer
+          id="modelViewer"
+          camera-controls
+          touch-action="pan-y"
+          auto-rotate
+          auto-rotate-delay="1200"
+          rotation-per-second="24deg"
+          shadow-intensity="1"
+          shadow-softness="0.9"
+          exposure="1.05"
+          environment-image="neutral"
+          interaction-prompt="auto"
+          ar
+          ar-modes="webxr scene-viewer quick-look"
+          alt="3D model preview"
+        ></model-viewer>
+
+        <div id="emptyStage" class="empty-stage">
+          <div class="empty-icon" aria-hidden="true">&#9645;</div>
+          <h2>No 3D models yet</h2>
+          <p>
+            Upload a cropped <strong>.png</strong> into <code>input/</code> on GitHub.
+            TripoSR runs automatically on GitHub CPU and your <strong>.glb</strong>
+            appears right here for preview &amp; download.
+          </p>
+          <div class="empty-actions">
+            <a class="btn btn-primary" href="https://github.com/wb-in/HF_3d/upload/main/input" target="_blank" rel="noopener">
+              Upload first PNG
+            </a>
+            <label class="btn btn-secondary" for="localFileInput">Preview a local .glb</label>
+          </div>
+        </div>
+
+        <div id="sourceOverlay" class="source-overlay hidden">
+          <span class="overlay-label">Source image</span>
+          <img id="sourceOverlayImg" src="" alt="Source 2D input image" />
+        </div>
+
+        <div id="dropHint" class="drop-hint hidden">Drop .glb file to preview</div>
+        <div id="loadingBadge" class="loading-badge hidden">Loading 3D mesh…</div>
+        <div id="errorBanner" class="error-banner hidden" role="alert"></div>
+      </div>
+
+      <div class="viewer-footer">
+        <div class="selected-meta">
+          <div class="meta-title-row">
+            <h2 id="selectedName">Waiting for models</h2>
+            <span id="selectedEngine" class="badge hidden"></span>
+          </div>
+          <p id="selectedDetails" class="meta-sub">Drag to orbit · Scroll / pinch to zoom · Drop any .glb onto the stage</p>
+        </div>
+
+        <div class="download-group">
+          <a id="githubLink" class="btn btn-ghost hidden" href="#" target="_blank" rel="noopener">GitHub</a>
+          <a id="downloadBtn" class="btn btn-accent disabled" href="#" download aria-disabled="true">
+            Download .glb
+          </a>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <button id="toggleRotateBtn" type="button" class="chip active">Auto-rotate</button>
+        <button id="resetViewBtn" type="button" class="chip">Reset view</button>
+        <button id="toggleSourceBtn" type="button" class="chip hidden">Source PNG</button>
+
+        <div class="control-group">
+          <span class="control-label">Backdrop</span>
+          <button type="button" class="swatch swatch-dark active" data-bg="bg-dark" aria-label="Dark backdrop" title="Dark"></button>
+          <button type="button" class="swatch swatch-studio" data-bg="bg-studio" aria-label="Studio backdrop" title="Studio"></button>
+          <button type="button" class="swatch swatch-light" data-bg="bg-light" aria-label="Light backdrop" title="Light"></button>
+        </div>
+
+        <label class="control-group slider-group" for="exposureSlider">
+          <span class="control-label">Light</span>
+          <input id="exposureSlider" type="range" min="0.4" max="2.2" step="0.05" value="1.05" />
+        </label>
+      </div>
+    </section>
+
+    <aside class="library-panel" aria-label="Generated Models">
+      <div class="library-header">
+        <div class="library-title-row">
+          <h2>Generated Models</h2>
+          <span id="modelCount" class="count-pill">0</span>
+        </div>
+        <a class="text-link" href="https://github.com/wb-in/HF_3d/actions" target="_blank" rel="noopener">Actions status ↗</a>
+      </div>
+
+      <input id="searchInput" class="search-input" type="search" placeholder="Search models…" autocomplete="off" />
+
+      <div id="filterPills" class="filter-pills" role="tablist" aria-label="Filter by engine">
+        <button type="button" class="filter-pill active" data-filter="all">All</button>
+        <button type="button" class="filter-pill" data-filter="TripoSR">TripoSR</button>
+        <button type="button" class="filter-pill" data-filter="SF3D">SF3D</button>
+        <button type="button" class="filter-pill" data-filter="Other">Other</button>
+      </div>
+
+      <div id="modelList" class="model-list"></div>
+
+      <p id="updatedAt" class="updated-at"></p>
+    </aside>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
