@@ -83,6 +83,10 @@ def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, re
         img = opened.copy()
 
     if not remove_bg:
+        if img.mode == "RGBA":
+            arr = np.array(img).astype(np.float32) / 255.0
+            rgb = arr[:, :, :3] * arr[:, :, 3:4] + (1.0 - arr[:, :, 3:4]) * 0.5
+            return Image.fromarray(np.clip(rgb * 255.0, 0, 255).astype(np.uint8))
         return img.convert("RGB")
 
     rgba = remove_background(img, rembg_session)
@@ -157,8 +161,13 @@ def generate_glb_for_image(
     color_u8 = (color_np * 255.0).astype(np.uint8)
     print(f"  [cpu-triposr] Vertex colors ready in {time.time() - t2:.1f}s")
 
+    from tsr.utils import to_gradio_3d_orientation
+
     mesh = trimesh.Trimesh(vertices=verts, faces=faces, vertex_colors=color_u8, process=False)
-    mesh.export(str(dest_glb), file_type="glb")
+    # Match official TripoSR / glTF Y-up upright orientation (must happen AFTER triplane color query)
+    mesh = to_gradio_3d_orientation(mesh)
+    mesh.fix_normals()
+    mesh.export(str(dest_glb), file_type="glb", include_normals=True)
     if not dest_glb.exists() or dest_glb.stat().st_size == 0:
         raise RuntimeError(f"Failed to export non-empty GLB to {dest_glb}")
     print(
@@ -181,12 +190,12 @@ def main() -> int:
     parser.add_argument("--input-dir", default=os.environ.get("INPUT_DIR", "input"))
     parser.add_argument("--output-dir", default=os.environ.get("OUTPUT_DIR", "download"))
     parser.add_argument("--model-id", default=os.environ.get("TRIPOSR_MODEL_ID", "stabilityai/TripoSR"))
-    parser.add_argument("--mc-resolution", type=int, default=int(os.environ.get("MC_RESOLUTION", "192")))
+    parser.add_argument("--mc-resolution", type=int, default=int(os.environ.get("MC_RESOLUTION", "256")))
     parser.add_argument("--chunk-size", type=int, default=int(os.environ.get("CHUNK_SIZE", "4096")))
     parser.add_argument("--foreground-ratio", type=float, default=float(os.environ.get("FOREGROUND_RATIO", "0.85")))
     parser.add_argument("--remove-bg", default=os.environ.get("REMOVE_BG", "true"))
     parser.add_argument("--simplify", default=os.environ.get("SIMPLIFY_MESH", "true"))
-    parser.add_argument("--target-faces", type=int, default=int(os.environ.get("TARGET_FACES", "10000")))
+    parser.add_argument("--target-faces", type=int, default=int(os.environ.get("TARGET_FACES", "20000")))
     parser.add_argument("--force", default=os.environ.get("FORCE_REBUILD", "false"))
     parser.add_argument("--cache-only", default=os.environ.get("CACHE_ONLY", "false"))
     args = parser.parse_args()
