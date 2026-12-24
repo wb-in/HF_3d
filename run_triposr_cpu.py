@@ -188,25 +188,29 @@ def main() -> int:
     parser.add_argument("--simplify", default=os.environ.get("SIMPLIFY_MESH", "true"))
     parser.add_argument("--target-faces", type=int, default=int(os.environ.get("TARGET_FACES", "10000")))
     parser.add_argument("--force", default=os.environ.get("FORCE_REBUILD", "false"))
+    parser.add_argument("--cache-only", default=os.environ.get("CACHE_ONLY", "false"))
     args = parser.parse_args()
 
     input_dir = Path(args.input_dir)
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    images = collect_images(input_dir)
-    if not images:
-        print(f"No images found in '{input_dir}/'. Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}.")
-        return 0
+    cache_only = parse_bool(args.cache_only, default=False)
+    pending: list[Path] = []
+    if not cache_only:
+        images = collect_images(input_dir)
+        if not images:
+            print(f"No images found in '{input_dir}/'. Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}.")
+            return 0
 
-    force = parse_bool(args.force, default=False)
-    pending = [img for img in images if force or not (output_dir / f"{img.stem}.glb").exists()]
-    for img in images:
-        if img not in pending:
-            print(f"Skipping {img.name} (download/{img.stem}.glb already exists; set force_rebuild=true to overwrite).")
-    if not pending:
-        print("All images already have matching .glb files in download/. Nothing to do.")
-        return 0
+        force = parse_bool(args.force, default=False)
+        pending = [img for img in images if force or not (output_dir / f"{img.stem}.glb").exists()]
+        for img in images:
+            if img not in pending:
+                print(f"Skipping {img.name} (download/{img.stem}.glb already exists; set force_rebuild=true to overwrite).")
+        if not pending:
+            print("All images already have matching .glb files in download/. Nothing to do.")
+            return 0
 
     triposr_dir = Path(args.triposr_dir).resolve()
     if not (triposr_dir / "tsr").is_dir():
@@ -244,11 +248,15 @@ def main() -> int:
     mc_resolution = max(96, min(256, int(args.mc_resolution)))
 
     rembg_session = None
-    if remove_bg:
+    if remove_bg or cache_only:
         import rembg
 
-        print("Initializing rembg CPU session...")
+        print("Initializing rembg CPU session (caching u2net.onnx)...")
         rembg_session = rembg.new_session("u2net")
+
+    if cache_only:
+        print("Cache-only mode finished: TripoSR weights and u2net.onnx are cached.")
+        return 0
 
     succeeded = 0
     failures: list[tuple[Path, str]] = []
