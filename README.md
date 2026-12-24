@@ -1,32 +1,26 @@
-# HF_3d — Local CPU 3D Pipeline + HF Heavy GPU Fallback
+# HF_3d — Cached Local CPU 3D (TripoSR + SF3D) + HF Heavy Fallback
 
-This repo gives you **two separate lanes**:
+This repository has **three workflows**:
 
-1. **Default Automatic Lane — Local CPU on GitHub Actions (`Local CPU 3D (TripoSR)`)**
-   - Runs **100% inside GitHub Actions CPU** (fits inside ~14–16 GB RAM, uses GitHub's 10 GB Actions cache for weights & packages).
-   - No Hugging Face GPU Space quota needed!
-   - Triggers **automatically** whenever you upload a `.png` / `.jpg` / `.webp` into **`input/`**.
-   - Saves `<image-name>.glb` into **`download/`** (and attaches it as a workflow artifact).
-   - Uses **TripoSR** (`stabilityai/TripoSR`, MIT license, ungated) with `torchmcubes` cleanly replaced by prebuilt `scikit-image` marching cubes so there are no C++/CUDA compile errors, plus optional mobile-friendly triangle reduction (`fast-simplification`).
+1. **`Local CPU 3D (TripoSR)`** *(automatic on upload to `input/`)*
+   - Runs **TripoSR** (`stabilityai/TripoSR`, MIT, **ungated**) 100% locally inside GitHub Actions CPU.
+   - Replaces `torchmcubes` with prebuilt `scikit-image` marching cubes (no C++/CUDA compile errors).
+   - Outputs vertex-colored `<name>.glb` into **`download/`** (with optional mobile triangle reduction via `fast-simplification`).
+   - Caches source, pip wheels, `model.ckpt` (~1.6 GB), and `u2net.onnx` (~0.17 GB) in GitHub's 10 GB Actions cache.
 
-2. **Manual Heavy Lane — Hugging Face ZeroGPU (`HF Heavy 3D (ZeroGPU)`)**
-   - For heavier, sharper, textured PBR assets that would be too slow on CPU.
-   - Trigger manually under **Actions → HF Heavy 3D (ZeroGPU) → Run workflow** and pick:
-     - `hunyuan21` (`tencent/Hunyuan3D-2.1`) — best geometry + textures
-     - `triposg` (`VAST-AI/TripoSG`) — fast geometry + optional face reduction
-     - `triposr` (`Pheerakarn/TripoSR`) — live ZeroGPU mirror
+2. **`Local CPU 3D (SF3D)`** *(manual Run workflow)*
+   - Runs **Stable Fast 3D** (`stabilityai/stable-fast-3d`) 100% locally inside GitHub Actions CPU (`SF3D_USE_CPU=1`).
+   - Compiles pure-CPU OpenMP `texture_baker` & `uv_unwrapper` once with `USE_NATIVE_ARCH=0` and caches the entire `.sf3d_venv` + weights (`model.safetensors` ~3.8 GB + `facebook/dinov2-large` ~1.2 GB + `u2net.onnx`) in GitHub's 10 GB Actions cache for fast repeat runs.
+   - Outputs textured, UV-unwrapped `<name>_sf3d.glb` into **`download/`**.
+   - **One-time setup required for SF3D (gated model):**
+     1. Log in to Hugging Face and click **Agree and access repository** at `https://huggingface.co/stabilityai/stable-fast-3d`.
+     2. Add your Hugging Face **Read** token under **Settings → Secrets and variables → Actions → `HF_TOKEN`**.
 
-## Quick Start
-1. Open **`input/`** → **Add file → Upload files** → drop a tightly cropped `.png` of your object → commit to `main`.
-2. Open **Actions → Local CPU 3D (TripoSR)** and wait for the green checkmark.
-   - First run downloads & caches CPU PyTorch + TripoSR weights (~3.5 GB total), so it takes longer.
-   - Later runs restore the cache in ~30 seconds and run inference directly.
-3. Open **`download/`** to grab your `<name>.glb` file (or download from **Artifacts**).
+3. **`HF Heavy 3D (ZeroGPU)`** *(manual Run workflow)*
+   - Calls live public Hugging Face ZeroGPU Spaces (`hunyuan21`, `triposg`, or `triposr` mirror) for heavier textured PBR assets.
 
-## Optional Secret (`HF_TOKEN`)
-- Local CPU TripoSR is **ungated** and works without a token, though adding a Hugging Face **Read** token under **Settings → Secrets and variables → Actions → `HF_TOKEN`** avoids Hub rate limits and unlocks 5 min/day ZeroGPU quota for the **HF Heavy 3D** workflow.
+## How to Pre-Warm Both Caches
+1. **TripoSR:** Open **Actions → Local CPU 3D (TripoSR) → Run workflow**, check **`cache_only`**, and run.
+2. **SF3D:** (After accepting the HF license and adding `HF_TOKEN`) Open **Actions → Local CPU 3D (SF3D) → Run workflow**, check **`cache_only`**, and run.
 
-## Honest Limits
-- Because this repo is **private**, GitHub Actions minutes count against your monthly free quota (2,000 min/month on Free accounts; public repos have unlimited standard minutes).
-- TripoSR on CPU produces **vertex-colored** `.glb` meshes (good for props and prototypes), not baked PBR texture maps. Use **HF Heavy 3D (`hunyuan21`)** when you want crisp textured PBR assets.
-- GitHub evicts unused Actions caches after 7 days, so if you go more than a week between runs, the next run will re-download the cached weights.
+> Why Actions Cache instead of committing weights directly to git? GitHub rejects regular files over 100 MB (`TripoSR` is ~1.6 GB and `SF3D` is ~3.8 GB). Note that GitHub's Actions cache holds up to 10 GB compressed and evicts entries unused for 7 days.
