@@ -43,6 +43,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: local-cpu-sf3d-${{ github.ref }}
@@ -155,3 +157,12 @@ jobs:
           name: 3d-models-local-sf3d
           path: download/*_sf3d.glb
           if-no-files-found: ignore
+
+  deploy-preview:
+    if: success() && inputs.cache_only != true
+    needs: sf3d-cpu
+    uses: ./.github/workflows/deploy-pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
