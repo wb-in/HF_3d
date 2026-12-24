@@ -1,41 +1,29 @@
-name: Image to 3D Asset
+name: HF Heavy 3D (ZeroGPU)
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "input/*.png"
-      - "input/*.jpg"
-      - "input/*.jpeg"
-      - "input/*.webp"
-      - "input/*.PNG"
-      - "input/*.JPG"
-      - "input/*.JPEG"
-      - "input/*.WEBP"
   workflow_dispatch:
     inputs:
       backend:
-        description: "3D Space backend (triposr = fast, hunyuan21 = best textured PBR, triposg = fast geometry)"
+        description: "Heavy Hugging Face ZeroGPU backend (hunyuan21 = best textured PBR, triposg = geometry, triposr = mirror)"
         required: true
         type: choice
-        default: triposr
+        default: hunyuan21
         options:
-          - triposr
           - hunyuan21
           - triposg
+          - triposr
       remove_bg:
         description: "Automatically remove image background"
         required: false
         type: boolean
         default: true
       resolution:
-        description: "Mesh resolution (TripoSR: 128-320, Hunyuan3D: 128-512)"
+        description: "Mesh resolution (Hunyuan3D: 128-512, TripoSR: 128-320)"
         required: false
         type: string
         default: "256"
       simplify_mesh:
-        description: "Reduce triangle count (used by hunyuan21 and triposg)"
+        description: "Reduce triangle count (hunyuan21 and triposg)"
         required: false
         type: boolean
         default: false
@@ -54,11 +42,11 @@ permissions:
   contents: write
 
 concurrency:
-  group: image-to-3d-${{ github.ref }}
+  group: hf-heavy-3d-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  generate-3d:
+  generate-3d-hf:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -78,10 +66,10 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
 
-      - name: Generate 3D models into download/
+      - name: Generate heavy 3D models via Hugging Face ZeroGPU
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          MODEL_BACKEND: ${{ inputs.backend || 'triposr' }}
+          MODEL_BACKEND: ${{ inputs.backend || 'hunyuan21' }}
           REMOVE_BG: ${{ inputs.remove_bg == false && 'false' || 'true' }}
           RESOLUTION: ${{ inputs.resolution || '256' }}
           SIMPLIFY_MESH: ${{ inputs.simplify_mesh == true && 'true' || 'false' }}
@@ -98,14 +86,14 @@ jobs:
             echo "No new 3D assets to commit."
             exit 0
           fi
-          git commit -m "Add generated 3D assets to download/ [skip ci]"
+          git commit -m "Add HF ZeroGPU 3D assets to download/ [skip ci]"
           git push origin main
 
       - name: Upload download/ folder as artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: 3d-models-download
+          name: 3d-models-hf-heavy
           path: |
             download/*.glb
             download/*.obj
