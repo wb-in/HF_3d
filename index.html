@@ -218,10 +218,15 @@
       <div class="field">
         <span class="field-label">3D Engine</span>
         <div class="engine-grid">
+          <label class="engine-card">
+            <input type="radio" name="engineChoice" value="sf3d" />
+            <strong>SF3D only</strong>
+            <small>Dedicated textured PBR · skips TripoSR</small>
+          </label>
           <label class="engine-card active">
             <input type="radio" name="engineChoice" value="both" checked />
             <strong>TripoSR + SF3D</strong>
-            <small>Both CPU models in parallel (compare side-by-side)</small>
+            <small>Both CPU models in parallel</small>
           </label>
           <label class="engine-card">
             <input type="radio" name="engineChoice" value="triposr" />
