@@ -19,14 +19,29 @@ on:
         description: "Marching cubes resolution (128 = fast, 192 = balanced, 256 = sharper/slower)"
         required: false
         type: choice
-        default: "256"
+        default: "192"
         options:
           - "128"
           - "160"
           - "192"
           - "256"
+      smooth_iters:
+        description: "Taubin anti-shrink smoothing passes (0 = off, 10 = balanced)"
+        required: false
+        type: string
+        default: "10"
+      color_saturation:
+        description: "Vertex color vibrance boost (1.0 = raw, 1.25 = balanced)"
+        required: false
+        type: string
+        default: "1.25"
       remove_bg:
         description: "Automatically remove image background (rembg CPU)"
+        required: false
+        type: boolean
+        default: true
+      crop_sheet_front:
+        description: "Auto-isolate front subject on multi-view Front/Back sheets"
         required: false
         type: boolean
         default: true
@@ -36,7 +51,7 @@ on:
         type: boolean
         default: true
       target_faces:
-        description: "Target triangle count when simplifying (e.g. 5000-10000)"
+        description: "Target triangle count when simplifying (e.g. 10000-20000)"
         required: false
         type: string
         default: "20000"
@@ -114,20 +129,64 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           RAW_RES: ${{ inputs.mc_resolution }}
+          RAW_SMOOTH: ${{ inputs.smooth_iters }}
+          RAW_SAT: ${{ inputs.color_saturation }}
           RAW_REMOVE_BG: ${{ inputs.remove_bg }}
+          RAW_CROP_SHEET: ${{ inputs.crop_sheet_front }}
           RAW_SIMPLIFY: ${{ inputs.simplify_mesh }}
           RAW_FACES: ${{ inputs.target_faces }}
           RAW_FORCE: ${{ inputs.force_rebuild }}
           RAW_CACHE_ONLY: ${{ inputs.cache_only }}
         run: |
-          export MC_RESOLUTION="${RAW_RES:-256}"
+          export MC_RESOLUTION="${RAW_RES:-192}"
+          export SMOOTH_ITERS="${RAW_SMOOTH:-10}"
+          export COLOR_SATURATION="${RAW_SAT:-1.25}"
           export TARGET_FACES="${RAW_FACES:-20000}"
           if [ "$RAW_REMOVE_BG" = "false" ]; then export REMOVE_BG="false"; else export REMOVE_BG="true"; fi
+          if [ "$RAW_CROP_SHEET" = "false" ]; then export CROP_SHEET_FRONT="false"; else export CROP_SHEET_FRONT="true"; fi
           if [ "$RAW_SIMPLIFY" = "false" ]; then export SIMPLIFY_MESH="false"; else export SIMPLIFY_MESH="true"; fi
           if [ "$RAW_FORCE" = "true" ]; then export FORCE_REBUILD="true"; else export FORCE_REBUILD="false"; fi
           if [ "$RAW_CACHE_ONLY" = "true" ]; then export CACHE_ONLY="true"; else export CACHE_ONLY="false"; fi
-          echo "Effective settings: MC_RESOLUTION=$MC_RESOLUTION REMOVE_BG=$REMOVE_BG SIMPLIFY_MESH=$SIMPLIFY_MESH TARGET_FACES=$TARGET_FACES FORCE_REBUILD=$FORCE_REBUILD"
+          echo "Effective settings: MC_RESOLUTION=$MC_RESOLUTION SMOOTH_ITERS=$SMOOTH_ITERS SAT=$COLOR_SATURATION REMOVE_BG=$REMOVE_BG CROP_SHEET=$CROP_SHEET_FRONT SIMPLIFY_MESH=$SIMPLIFY_MESH TARGET_FACES=$TARGET_FACES FORCE_REBUILD=$FORCE_REBUILD"
           python run_triposr_cpu.py
+
+      - name: Refresh download/models.json manifest
+        if: inputs.cache_only != true
+        run: |
+          python - << 'PYEOF'
+          import json
+          from pathlib import Path
+          repo = "wb-in/HF_3d"
+          dl = Path("download")
+          inp = Path("input")
+          thumbs = {p.stem.lower(): p.name for p in inp.iterdir() if p.is_file() and p.suffix.lower() in {".png",".jpg",".jpeg",".webp"}} if inp.exists() else {}
+          models = []
+          for p in sorted(dl.glob("*.glb")):
+              stem = p.stem
+              lower = stem.lower()
+              engine = "SF3D" if lower.endswith("_sf3d") else ("Hunyuan3D" if "hunyuan" in lower else ("TripoSG" if "triposg" in lower else "TripoSR"))
+              base = stem
+              for suf in ("_sf3d", "_hunyuan", "_triposg"):
+                  if base.lower().endswith(suf):
+                      base = base[:-len(suf)]
+              thumb = thumbs.get(base.lower())
+              models.append({
+                  "id": p.name,
+                  "filename": p.name,
+                  "name": base,
+                  "engine": engine,
+                  "sizeBytes": p.stat().st_size,
+                  "updatedAt": None,
+                  "modelUrl": f"download/{p.name}",
+                  "fallbackUrl": f"https://raw.githubusercontent.com/{repo}/main/download/{p.name}",
+                  "downloadUrl": f"https://raw.githubusercontent.com/{repo}/main/download/{p.name}",
+                  "thumbUrl": f"input/{thumb}" if thumb else None,
+                  "thumbFallbackUrl": f"https://raw.githubusercontent.com/{repo}/main/input/{thumb}" if thumb else None,
+                  "githubUrl": f"https://github.com/{repo}/blob/main/download/{p.name}",
+              })
+          (dl / "models.json").write_text(json.dumps({"repoUrl": f"https://github.com/{repo}", "models": models}, indent=2) + "\n", encoding="utf-8")
+          print(f"Updated download/models.json with {len(models)} models.")
+          PYEOF
 
       - name: Commit generated .glb assets to download/
         if: inputs.cache_only != true
@@ -151,6 +210,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: 3d-models-local-triposr
-          path: download/*.glb
+          path: |
+            download/*.glb
+            !download/*_sf3d.glb
           if-no-files-found: ignore
-
