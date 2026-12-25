@@ -247,7 +247,20 @@
             <option value="quad">Quad</option>
           </select>
         </label>
+        <label class="field">
+          <span class="field-label">SF3D Color Boost</span>
+          <select id="sf3dColorBoost" class="select-input">
+            <option value="1.0">Natural (1.0×)</option>
+            <option value="1.45" selected>Vivid (1.45×)</option>
+            <option value="1.75">Vibrant (1.75×)</option>
+          </select>
+        </label>
       </div>
+
+      <label class="checkbox-row" style="margin-top:8px">
+        <input type="checkbox" id="removeBgChk" checked />
+        <span>Auto-remove background (uncheck if PNG is already transparent)</span>
+      </label>
 
       <div id="uploadProgressWrap" class="upload-progress-wrap hidden">
         <div class="loading-row">
