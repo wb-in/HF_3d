@@ -198,7 +198,7 @@ def _remove_3d_floaters(
     roots = np.fromiter((find(fa) for fa in w_faces[:, 0].tolist()), dtype=np.int64, count=len(w_faces))
     uniq_roots, counts = np.unique(roots, return_counts=True)
     max_count = int(counts.max())
-    threshold = max(12, int(max_count * min_ratio))
+    threshold = max(25, int(max_count * min_ratio))
     keep_roots = set(uniq_roots[counts >= threshold].tolist())
     keep_mask = np.fromiter((r in keep_roots for r in roots.tolist()), dtype=bool, count=len(roots))
     return keep_mask, int(len(uniq_roots)), int(len(keep_roots))
@@ -365,8 +365,13 @@ def enhance_albedo_and_material(
 
     normal_tex = None
     if orig_normal is not None:
-        normal_tex = orig_normal.convert("RGB")
-        # Lossless normal map at 512px; compact JPEG at 1024px+
+        nrm_arr = np.array(orig_normal.convert("RGB"), dtype=np.uint8, copy=True)
+        # Replace pure-black UV gutters with flat neutral tangent normal (128,128,255)
+        # so GPU mipmaps along UV seams never shade dark or inside-out
+        gutter = (nrm_arr[:, :, 0] < 4) & (nrm_arr[:, :, 1] < 4) & (nrm_arr[:, :, 2] < 4)
+        if np.any(gutter):
+            nrm_arr[gutter] = np.array([128, 128, 255], dtype=np.uint8)
+        normal_tex = Image.fromarray(nrm_arr, mode="RGB")
         normal_tex.format = "PNG" if tex_res <= 512 else "JPEG"
 
     metallic = float(np.clip(min(raw_metallic, max_metallic), 0.0, 1.0))
@@ -423,7 +428,7 @@ def refine_sf3d_mesh_uv_safe(
         & (faces[:, 1] != faces[:, 2])
         & (faces[:, 0] != faces[:, 2])
     )
-    keep_valid = distinct & (area2 > 1e-15)
+    keep_valid = distinct & (area2 > 1e-22)
     dropped_deg = int((~keep_valid).sum())
     faces = faces[keep_valid]
     verts, faces, uvs = _compact_mesh(verts, faces, uvs)
@@ -437,7 +442,7 @@ def refine_sf3d_mesh_uv_safe(
     # 2. Weld spatially coinciding UV-split vertices & remove true 3D floater blobs
     w_verts, inv = _weld_vertices(verts, weld_tol)
     w_faces = inv[faces]
-    keep_comp, total_comps, kept_comps = _remove_3d_floaters(w_faces, len(w_verts), min_ratio=0.015)
+    keep_comp, total_comps, kept_comps = _remove_3d_floaters(w_faces, len(w_verts), min_ratio=0.002)
     dropped_floaters = int((~keep_comp).sum())
     if dropped_floaters > 0 and keep_comp.any():
         faces = faces[keep_comp]
@@ -461,7 +466,7 @@ def refine_sf3d_mesh_uv_safe(
         v2p = verts[faces[:, 2]]
         cp = np.cross(v1p - v0p, v2p - v0p)
         a2p = np.einsum("ij,ij->i", cp, cp)
-        keep_post = a2p > 1e-15
+        keep_post = a2p > 1e-22
         dropped_post = int((~keep_post).sum())
         if dropped_post > 0 and keep_post.any():
             faces = faces[keep_post]
@@ -483,9 +488,16 @@ def refine_sf3d_mesh_uv_safe(
         w_faces = w_faces[:, [0, 2, 1]]
         flipped = True
         signed_vol, out_ratio = _compute_signed_volume_and_outward(w_verts, w_faces)
+    # Check true welded open boundary edges (0 = fully watertight, no holes!)
+    _e01 = np.sort(w_faces[:, [0, 1]], axis=1)
+    _e12 = np.sort(w_faces[:, [1, 2]], axis=1)
+    _e20 = np.sort(w_faces[:, [2, 0]], axis=1)
+    _all_e = np.vstack((_e01, _e12, _e20))
+    _uniq_e, _ec = np.unique(_all_e, axis=0, return_counts=True)
+    _open_edges = int((_ec == 1).sum())
     print(
         f"  [math-3d] Outward winding verified (flipped={flipped}, "
-        f"signed_vol={signed_vol:+.5f}, outward={out_ratio * 100.0:.1f}%)"
+        f"signed_vol={signed_vol:+.5f}, outward={out_ratio * 100.0:.1f}%, open_edges={_open_edges})"
     )
 
     # 5. Seamless welded smooth vertex normals
