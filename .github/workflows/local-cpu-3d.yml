@@ -150,10 +150,18 @@ jobs:
           echo "Effective settings: MC_RESOLUTION=$MC_RESOLUTION SMOOTH_ITERS=$SMOOTH_ITERS SAT=$COLOR_SATURATION REMOVE_BG=$REMOVE_BG CROP_SHEET=$CROP_SHEET_FRONT SIMPLIFY_MESH=$SIMPLIFY_MESH TARGET_FACES=$TARGET_FACES FORCE_REBUILD=$FORCE_REBUILD"
           python run_triposr_cpu.py
 
-      - name: Refresh download/models.json manifest
+      - name: Commit generated assets & sync models.json (conflict-safe)
         if: inputs.cache_only != true
         run: |
-          python - << 'PYEOF'
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add download/*.glb ':!download/*_sf3d.glb'
+          if ! git diff --cached --quiet; then
+            git commit -m "Add local CPU TripoSR 3D assets to download/"
+          fi
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin main || { sleep 5; continue; }
+            python - << 'PYEOF'
           import json
           from pathlib import Path
           repo = "wb-in/HF_3d"
@@ -185,22 +193,16 @@ jobs:
                   "githubUrl": f"https://github.com/{repo}/blob/main/download/{p.name}",
               })
           (dl / "models.json").write_text(json.dumps({"repoUrl": f"https://github.com/{repo}", "models": models}, indent=2) + "\n", encoding="utf-8")
-          print(f"Updated download/models.json with {len(models)} models.")
+          print(f"Synced download/models.json with {len(models)} models.")
           PYEOF
-
-      - name: Commit generated .glb assets to download/
-        if: inputs.cache_only != true
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add download/
-          if git diff --cached --quiet; then
-            echo "No new 3D assets to commit."
-            exit 0
-          fi
-          git commit -m "Add local CPU TripoSR 3D assets to download/"
-          for i in 1 2 3; do
-            git pull --rebase --autostash origin main && git push origin main && break
+            git add download/models.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Sync download/models.json"
+            fi
+            if git push origin main; then
+              break
+            fi
+            git reset --soft HEAD~1 || true
             if [ "$i" -eq 3 ]; then exit 1; fi
             sleep 5
           done
