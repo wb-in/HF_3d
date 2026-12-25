@@ -72,6 +72,20 @@
       "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/1000978018.glb"
     },
     {
+      "id": "1000978018_sf3d.glb",
+      "filename": "1000978018_sf3d.glb",
+      "name": "1000978018",
+      "engine": "SF3D",
+      "sizeBytes": 1356988,
+      "updatedAt": null,
+      "modelUrl": "download/1000978018_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/1000978018_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/1000978018_sf3d.glb",
+      "thumbUrl": "input/1000978018.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/1000978018.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/1000978018_sf3d.glb"
+    },
+    {
       "id": "cat.glb",
       "filename": "cat.glb",
       "name": "cat",
