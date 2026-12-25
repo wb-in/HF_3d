@@ -994,7 +994,7 @@
       document.querySelectorAll(".engine-card").forEach(function (card) {
         card.classList.toggle("active", card.contains(radio) && radio.checked);
       });
-      sf3dOptionsRow.classList.toggle("hidden", radio.value !== "both");
+      sf3dOptionsRow.classList.toggle("hidden", radio.value === "triposr");
     });
   });
 
@@ -1021,18 +1021,23 @@
 
     try {
       const buf = new Uint8Array(await selectedUploadFile.arrayBuffer());
+      const commitMsg =
+        engineChoice === "sf3d"
+          ? "Upload " + remotePath + " via HF_3d Studio [skip-triposr]"
+          : "Upload " + remotePath + " via HF_3d Studio";
       await API.uploadFileWithProgress(
         remotePath,
         buf,
-        "Upload " + remotePath + " via HF_3d Studio",
+        commitMsg,
         function (pct) {
           uploadProgressPct.textContent = pct + "%";
           uploadProgressBar.style.width = pct + "%";
         }
       );
 
-      if (engineChoice === "both") {
-        uploadProgressLabel.textContent = "Starting SF3D alongside TripoSR…";
+      if (engineChoice === "both" || engineChoice === "sf3d") {
+        uploadProgressLabel.textContent =
+          engineChoice === "sf3d" ? "Starting dedicated SF3D job…" : "Starting SF3D alongside TripoSR…";
         await API.dispatchWorkflow("local-cpu-sf3d.yml", {
           texture_resolution: sf3dTexRes.value || "512",
           remesh_option: sf3dRemesh.value || "none",
@@ -1044,7 +1049,9 @@
       }
 
       toast(
-        engineChoice === "both"
+        engineChoice === "sf3d"
+          ? "Uploaded! Dedicated SF3D started (TripoSR skipped)."
+          : engineChoice === "both"
           ? "Uploaded! TripoSR + SF3D started."
           : "Uploaded! TripoSR started automatically.",
         "success"
