@@ -1,16 +1,16 @@
-"""Run TripoSR 100% locally on CPU inside GitHub Actions with math-based 3D cleanup.
+"""Run TripoSR 100% locally on CPU inside GitHub Actions using scikit-image marching cubes.
 
-Key fixes & geometry pipeline:
-  1. Uses scikit-image marching cubes (no torchmcubes C++ compile errors).
-  2. Proper background removal (rembg CPU) and 0.5 neutral-gray RGBA compositing.
-  3. Mathematical mesh refinement:
-       - Removes tiny floating dust components
-       - Cleans degenerate / duplicate triangles
-       - Verifies outward triangle winding via signed volume & centroid-normal dot product
-         (prevents inside-out / "transparent" meshes)
-       - Applies Taubin anti-shrink smoothing to remove marching-cubes stair-stepping
-       - Simplifies cleanly with fast-simplification before querying triplane vertex colors
-       - Rotates to official glTF Y-up orientation and exports smooth normals + opaque material
+Includes:
+  - Square-aspect image guard when remove_bg=false
+  - Multi-view character sheet detector (isolates primary front subject instead of merging side-by-side views into a flat pancake)
+  - Math 3D Refinement:
+      * Degenerate & duplicate face cleanup (both before AND after quadric simplification)
+      * Non-manifold edge & zero-normal face cleanup
+      * Disconnected floater blob removal
+      * Taubin anti-shrink smoothing
+      * Single outward winding verification (after upright Y-up rotation)
+      * Floor-snap (minY = 0) for clean game-engine imports
+  - Gentle vibrance/contrast enhancement for vertex colors + opaque double-sided matte PBR material
 """
 
 from __future__ import annotations
@@ -61,7 +61,6 @@ def patch_isosurface_with_skimage() -> None:
 
     def _skimage_forward(self, level: torch.FloatTensor):
         # TSR calls isosurface_helper(-(density - threshold)), so -level is (density - threshold).
-        # Inside object: density > threshold => vol > 0.
         vol = (-level).detach().cpu().view(self.resolution, self.resolution, self.resolution).numpy()
         if not np.isfinite(vol).all():
             raise RuntimeError("Non-finite density values encountered during marching cubes.")
@@ -76,7 +75,6 @@ def patch_isosurface_with_skimage() -> None:
             level=0.0,
             gradient_direction="descent",
         )
-        # Ensure contiguous arrays because skimage views can have negative strides.
         v_pos = torch.from_numpy(np.ascontiguousarray(verts, dtype=np.float32)) / float(self.resolution - 1)
         t_pos_idx = torch.from_numpy(np.ascontiguousarray(faces, dtype=np.int64))
         return v_pos.to(level.device), t_pos_idx.to(level.device)
@@ -84,7 +82,86 @@ def patch_isosurface_with_skimage() -> None:
     MarchingCubeHelper.forward = _skimage_forward
 
 
-def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, rembg_session) -> Image.Image:
+def pad_to_square_rgb(img: Image.Image) -> Image.Image:
+    rgb = img.convert("RGB")
+    w, h = rgb.size
+    if w == h:
+        return rgb
+    side = max(w, h)
+    canvas = Image.new("RGB", (side, side), (128, 128, 128))
+    canvas.paste(rgb, ((side - w) // 2, (side - h) // 2))
+    return canvas
+
+
+def isolate_primary_subject(rgba: Image.Image, label_prefix: str = "[sheet-guard]") -> Image.Image:
+    """Detect side-by-side turnaround sheets (e.g. Front + Back) and keep the primary front subject."""
+    arr = np.array(rgba, dtype=np.uint8, copy=True)
+    h, w = arr.shape[:2]
+    alpha_mask = arr[:, :, 3] > 128
+    # Ignore thin horizontal callout lines/UI dots by requiring >= 2% vertical occupancy
+    col_sum = alpha_mask.sum(axis=0)
+    active = col_sum >= max(4, int(h * 0.02))
+
+    # Build contiguous horizontal runs, merging tiny internal gaps (< 1.2% of width)
+    runs: list[tuple[int, int]] = []
+    in_run = False
+    start = 0
+    for x in range(w):
+        if active[x] and not in_run:
+            start = x
+            in_run = True
+        elif not active[x] and in_run:
+            runs.append((start, x))
+            in_run = False
+    if in_run:
+        runs.append((start, w))
+
+    merge_gap = max(2, int(w * 0.012))
+    merged: list[tuple[int, int]] = []
+    for r0, r1 in runs:
+        if merged and (r0 - merged[-1][1]) <= merge_gap:
+            merged[-1] = (merged[-1][0], r1)
+        else:
+            merged.append((r0, r1))
+
+    if len(merged) <= 1:
+        return rgba
+
+    # Score each horizontal band by total opaque foreground pixels
+    scored = []
+    for r0, r1 in merged:
+        span_w = r1 - r0
+        px_count = int(alpha_mask[:, r0:r1].sum())
+        scored.append((r0, r1, span_w, px_count))
+
+    max_px = max(s[3] for s in scored)
+    significant = [s for s in scored if s[2] >= max(16, int(w * 0.12)) and s[3] >= int(max_px * 0.25)]
+    if len(significant) <= 1:
+        return rgba
+
+    # Turnaround sheets place FRONT on the left; pick leftmost if it's comparable to the largest
+    left = significant[0]
+    chosen = left if left[3] >= int(max_px * 0.65) else max(significant, key=lambda s: s[3])
+    pad = max(4, int(w * 0.01))
+    keep0 = max(0, chosen[0] - pad)
+    keep1 = min(w, chosen[1] + pad)
+
+    print(
+        f"  {label_prefix} Detected {len(significant)} separate subjects side-by-side "
+        f"(likely a Front/Back sheet). Isolating x=[{keep0}..{keep1}] so it does not flatten into one slab!"
+    )
+    arr[:, :keep0, 3] = 0
+    arr[:, keep1:, 3] = 0
+    return Image.fromarray(arr, mode="RGBA")
+
+
+def prepare_image(
+    image_path: Path,
+    remove_bg: bool,
+    crop_sheet_front: bool,
+    foreground_ratio: float,
+    rembg_session,
+) -> Image.Image:
     from tsr.utils import remove_background, resize_foreground
 
     with Image.open(image_path) as opened:
@@ -92,10 +169,16 @@ def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, re
 
     if not remove_bg:
         if img.mode == "RGBA":
-            arr = np.array(img).astype(np.float32) / 255.0
-            rgb = arr[:, :, :3] * arr[:, :, 3:4] + (1.0 - arr[:, :, 3:4]) * 0.5
-            return Image.fromarray(np.clip(rgb * 255.0, 0, 255).astype(np.uint8))
-        return img.convert("RGB")
+            rgba = img
+            alpha = np.array(rgba)[..., 3]
+            if np.any(alpha < 250) and np.any(alpha > 0):
+                if crop_sheet_front:
+                    rgba = isolate_primary_subject(rgba)
+                cropped = resize_foreground(rgba, max(0.5, min(0.95, float(foreground_ratio))))
+                arr = np.array(cropped).astype(np.float32) / 255.0
+                rgb = arr[:, :, :3] * arr[:, :, 3:4] + (1.0 - arr[:, :, 3:4]) * 0.5
+                return Image.fromarray(np.clip(rgb * 255.0, 0, 255).astype(np.uint8))
+        return pad_to_square_rgb(img)
 
     rgba = remove_background(img, rembg_session)
     if rgba.mode != "RGBA":
@@ -108,6 +191,9 @@ def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, re
             "Upload a clearer image or run with remove_bg=false."
         )
 
+    if crop_sheet_front:
+        rgba = isolate_primary_subject(rgba)
+
     clamped_ratio = max(0.5, min(0.95, float(foreground_ratio)))
     cropped = resize_foreground(rgba, clamped_ratio)
     arr = np.array(cropped).astype(np.float32) / 255.0
@@ -115,18 +201,71 @@ def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, re
     return Image.fromarray(np.clip(rgb * 255.0, 0, 255).astype(np.uint8))
 
 
-def ensure_outward_winding(mesh) -> bool:
+def _filter_clean_faces(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray, int, int]:
+    """Remove repeated-index, degenerate zero-area, and duplicate triangles (order-independent)."""
+    if len(faces) == 0:
+        return verts, faces, 0, 0
+
+    distinct = (
+        (faces[:, 0] != faces[:, 1])
+        & (faces[:, 1] != faces[:, 2])
+        & (faces[:, 0] != faces[:, 2])
+    )
+    v0 = verts[faces[:, 0]]
+    v1 = verts[faces[:, 1]]
+    v2 = verts[faces[:, 2]]
+    cross = np.cross(v1 - v0, v2 - v0)
+    area2 = np.einsum("ij,ij->i", cross, cross)
+    valid = distinct & (area2 > 1e-15)
+    dropped_deg = int((~valid).sum())
+    faces = faces[valid]
+
+    dropped_dup = 0
+    if len(faces) > 0:
+        sorted_f = np.sort(faces, axis=1)
+        _uniq, first_idx = np.unique(sorted_f, axis=0, return_index=True)
+        first_idx.sort()
+        dropped_dup = int(len(faces) - len(first_idx))
+        faces = faces[first_idx]
+
+    used = np.unique(faces)
+    if len(used) < len(verts):
+        remap = np.full(len(verts), -1, dtype=np.int64)
+        remap[used] = np.arange(len(used), dtype=np.int64)
+        verts = verts[used]
+        faces = remap[faces]
+    return verts, faces, dropped_deg, dropped_dup
+
+
+def _compute_smooth_vertex_normals(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    normals = np.zeros((len(verts), 3), dtype=np.float64)
+    if len(faces) == 0:
+        normals[:, 1] = 1.0
+        return normals.astype(np.float32)
+    v0 = verts[faces[:, 0]].astype(np.float64)
+    v1 = verts[faces[:, 1]].astype(np.float64)
+    v2 = verts[faces[:, 2]].astype(np.float64)
+    fn = np.cross(v1 - v0, v2 - v0)
+    np.add.at(normals, faces[:, 0], fn)
+    np.add.at(normals, faces[:, 1], fn)
+    np.add.at(normals, faces[:, 2], fn)
+    mag = np.linalg.norm(normals, axis=1, keepdims=True)
+    good = mag[:, 0] > 1e-12
+    normals[good] /= mag[good]
+    normals[~good] = np.array([0.0, 1.0, 0.0])
+    return normals.astype(np.float32)
+
+
+def ensure_outward_winding(mesh) -> tuple[bool, float]:
     """Guarantee triangles face outward so backface culling never makes the model look transparent."""
     import trimesh
 
-    # First run trimesh's topological winding propagation
     try:
         trimesh.repair.fix_winding(mesh)
     except Exception:
         pass
 
     flipped = False
-    # Check signed volume first for closed/nearly-closed shells
     try:
         vol = float(mesh.volume)
     except Exception:
@@ -136,7 +275,6 @@ def ensure_outward_winding(mesh) -> bool:
         mesh.invert()
         flipped = True
     elif abs(vol) <= 1e-6:
-        # Fallback for open shells: check average dot(face_normal, face_center - centroid)
         centers = mesh.triangles_center
         centroid = mesh.centroid
         dots = np.sum(mesh.face_normals * (centers - centroid), axis=1)
@@ -149,15 +287,16 @@ def ensure_outward_winding(mesh) -> bool:
     except Exception:
         pass
 
-    # Final hard check: never ship a negative signed volume!
     try:
-        if float(mesh.volume) < -1e-6:
+        vol = float(mesh.volume)
+        if vol < -1e-6:
             mesh.invert()
             flipped = True
+            vol = float(mesh.volume)
     except Exception:
         pass
 
-    return flipped
+    return flipped, vol
 
 
 def remove_floating_components(mesh, min_face_ratio: float = 0.02):
@@ -179,18 +318,16 @@ def remove_floating_components(mesh, min_face_ratio: float = 0.02):
 
 
 def refine_geometry_math(raw_mesh, smooth_iters: int, simplify_mesh: bool, target_faces: int):
-    """Apply classical geometry processing to clean, smooth, verify outward winding, and simplify."""
+    """Clean, remove floaters, Taubin-smooth, simplify, then re-clean duplicate/degenerate faces."""
     import trimesh
 
-    mesh = raw_mesh.copy()
-    mesh.update_faces(mesh.nondegenerate_faces())
-    mesh.update_faces(mesh.unique_faces())
-    mesh.remove_unreferenced_vertices()
+    verts = np.asarray(raw_mesh.vertices, dtype=np.float32).copy()
+    faces = np.asarray(raw_mesh.faces, dtype=np.int64).copy()
+    verts, faces, d_deg, d_dup = _filter_clean_faces(verts, faces)
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
 
-    # Remove disconnected dust blobs
     mesh = remove_floating_components(mesh, min_face_ratio=0.02)
 
-    # Taubin anti-shrink smoothing removes marching-cubes stair-stepping without shrinking details
     if smooth_iters > 0 and len(mesh.faces) > 100:
         t_sm = time.time()
         try:
@@ -199,7 +336,6 @@ def refine_geometry_math(raw_mesh, smooth_iters: int, simplify_mesh: bool, targe
         except Exception as exc:
             print(f"  [math-3d] Smoothing skipped: {exc}")
 
-    # Optional fast-quadric simplification BEFORE triplane vertex color query
     verts = np.asarray(mesh.vertices, dtype=np.float32)
     faces = np.asarray(mesh.faces, dtype=np.int64)
     if simplify_mesh and target_faces > 0 and len(faces) > target_faces:
@@ -211,39 +347,58 @@ def refine_geometry_math(raw_mesh, smooth_iters: int, simplify_mesh: bool, targe
         faces = np.asarray(faces, dtype=np.int64)
         print(f"  [math-3d] Simplified -> {len(verts)} verts, {len(faces)} faces ({time.time() - t_sim:.2f}s)")
 
-    cleaned = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
-    cleaned.update_faces(cleaned.nondegenerate_faces())
-    cleaned.remove_unreferenced_vertices()
+    # CRITICAL: Re-clean degenerate & duplicate faces AFTER smoothing + simplification!
+    verts, faces, post_deg, post_dup = _filter_clean_faces(verts, faces)
+    print(
+        f"  [math-3d] Cleanup removed pre=({d_deg} deg, {d_dup} dup), "
+        f"post=({post_deg} deg, {post_dup} dup) -> {len(verts)} verts, {len(faces)} faces"
+    )
+    return trimesh.Trimesh(vertices=verts, faces=faces, process=False)
 
-    flipped = ensure_outward_winding(cleaned)
-    vol = 0.0
-    try:
-        vol = float(cleaned.volume)
-    except Exception:
-        pass
-    print(f"  [math-3d] Outward winding verified (flipped={flipped}, signed_vol={vol:+.4f})")
-    return cleaned
+
+def enhance_vertex_colors(color_np: np.ndarray, saturation: float, contrast: float) -> np.ndarray:
+    """Gentle vibrance/contrast boost keeping neutral greys natural and dark armor visible."""
+    rgb = np.clip(color_np.astype(np.float32), 0.0, 1.0)
+    if len(rgb) == 0:
+        return rgb
+
+    cmax_b = rgb.max(axis=-1)
+    cmin_b = rgb.min(axis=-1)
+    sat_b = float(((cmax_b - cmin_b) / np.maximum(cmax_b, 1e-6)).mean())
+    lum_b = float((0.2126 * rgb[:, 0] + 0.7152 * rgb[:, 1] + 0.0722 * rgb[:, 2]).mean())
+
+    out = (rgb - 0.5) * contrast + 0.5
+    out = np.clip(out, 0.0, 1.0)
+    luma = (0.2126 * out[:, 0] + 0.7152 * out[:, 1] + 0.0722 * out[:, 2])[:, None]
+    cmax = out.max(axis=-1, keepdims=True)
+    cmin = out.min(axis=-1, keepdims=True)
+    sat_norm = (cmax - cmin) / np.maximum(cmax, 1e-6)
+    boost = 1.0 + (saturation - 1.0) * (1.0 - 0.50 * sat_norm)
+    out = np.clip(luma + (out - luma) * boost, 0.0, 1.0)
+
+    cmax_a = out.max(axis=-1)
+    cmin_a = out.min(axis=-1)
+    sat_a = float(((cmax_a - cmin_a) / np.maximum(cmax_a, 1e-6)).mean())
+    lum_a = float((0.2126 * out[:, 0] + 0.7152 * out[:, 1] + 0.0722 * out[:, 2]).mean())
+    print(f"  [color] Vertex colors: avg_sat {sat_b:.3f} -> {sat_a:.3f}, avg_lum {lum_b:.3f} -> {lum_a:.3f} (sat={saturation:.2f}x)")
+    return out
 
 
 def export_solid_glb(mesh, dest_glb: Path) -> None:
-    """Export an opaque glTF 2.0 binary with explicit normals & matte PBR material."""
+    """Export an opaque glTF 2.0 binary with explicit unit normals & matte PBR material."""
     import trimesh
     from trimesh.visual.material import PBRMaterial
 
-    # Ensure trimesh exports vertex colors with an OPAQUE PBR material (no accidental alpha culling)
-    try:
-        colors = np.asarray(mesh.visual.vertex_colors, dtype=np.uint8)
-        if colors.ndim == 2 and colors.shape[1] == 4:
-            colors[:, 3] = 255
-        mesh.visual = trimesh.visual.ColorVisuals(mesh=mesh, vertex_colors=colors)
-        mesh.visual.material = PBRMaterial(
-            roughnessFactor=0.82,
-            metallicFactor=0.0,
-            alphaMode="OPAQUE",
-            doubleSided=True,
-        )
-    except Exception:
-        pass
+    colors = np.array(mesh.visual.vertex_colors, dtype=np.uint8, copy=True)
+    if colors.ndim == 2 and colors.shape[1] == 4:
+        colors[:, 3] = 255
+    mesh.visual = trimesh.visual.ColorVisuals(mesh=mesh, vertex_colors=colors)
+    mesh.visual.material = PBRMaterial(
+        roughnessFactor=0.80,
+        metallicFactor=0.0,
+        alphaMode="OPAQUE",
+        doubleSided=True,
+    )
 
     mesh.export(str(dest_glb), file_type="glb", include_normals=True)
     if not dest_glb.exists() or dest_glb.stat().st_size == 0:
@@ -256,9 +411,12 @@ def generate_glb_for_image(
     dest_glb: Path,
     *,
     remove_bg: bool,
+    crop_sheet_front: bool,
     foreground_ratio: float,
     mc_resolution: int,
     smooth_iters: int,
+    color_saturation: float,
+    color_contrast: float,
     simplify_mesh: bool,
     target_faces: int,
     rembg_session,
@@ -268,8 +426,8 @@ def generate_glb_for_image(
     from tsr.utils import to_gradio_3d_orientation
 
     t0 = time.time()
-    print(f"  [cpu-triposr] Preparing image {image_path.name} (remove_bg={remove_bg})...")
-    image = prepare_image(image_path, remove_bg, foreground_ratio, rembg_session)
+    print(f"  [cpu-triposr] Preparing image {image_path.name} (remove_bg={remove_bg}, crop_sheet={crop_sheet_front})...")
+    image = prepare_image(image_path, remove_bg, crop_sheet_front, foreground_ratio, rembg_session)
 
     print("  [cpu-triposr] Running TripoSR encoder/transformer on CPU...")
     with torch.no_grad():
@@ -281,7 +439,6 @@ def generate_glb_for_image(
     raw_mesh = model.extract_mesh(scene_codes, has_vertex_color=False, resolution=mc_resolution)[0]
     print(f"  [cpu-triposr] Raw mesh: {len(raw_mesh.vertices)} verts, {len(raw_mesh.faces)} faces ({time.time() - t1:.1f}s)")
 
-    # Mathematical cleanup, anti-shrink Taubin smoothing, outward winding check & simplification
     cleaned = refine_geometry_math(raw_mesh, smooth_iters, simplify_mesh, target_faces)
     verts = np.asarray(cleaned.vertices, dtype=np.float32)
     faces = np.asarray(cleaned.faces, dtype=np.int64)
@@ -294,15 +451,33 @@ def generate_glb_for_image(
             torch.from_numpy(np.ascontiguousarray(verts, dtype=np.float32)),
             scene_codes[0],
         )["color"]
-    color_np = np.clip(color.cpu().numpy(), 0.0, 1.0)
+    color_np = enhance_vertex_colors(color.cpu().numpy(), color_saturation, color_contrast)
     rgba = np.ones((len(verts), 4), dtype=np.uint8) * 255
-    rgba[:, :3] = (color_np * 255.0).astype(np.uint8)
+    rgba[:, :3] = np.clip(color_np * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
     print(f"  [cpu-triposr] Vertex colors ready in {time.time() - t2:.1f}s")
 
     final_mesh = trimesh.Trimesh(vertices=verts, faces=faces, vertex_colors=rgba, process=False)
     # Rotate upright to glTF Y-up AFTER triplane color query
     final_mesh = to_gradio_3d_orientation(final_mesh)
-    ensure_outward_winding(final_mesh)
+
+    # Verify outward winding ONCE in final orientation
+    flipped, vol = ensure_outward_winding(final_mesh)
+    print(f"  [math-3d] Outward winding verified (flipped={flipped}, signed_vol={vol:+.5f})")
+
+    # Recompute strictly unit-length smooth vertex normals (no bad normals!)
+    f_verts = np.asarray(final_mesh.vertices, dtype=np.float32)
+    f_faces = np.asarray(final_mesh.faces, dtype=np.int64)
+    # Floor-snap minY -> 0 for clean game-engine import
+    min_y = float(f_verts[:, 1].min())
+    f_verts[:, 1] -= min_y
+    f_normals = _compute_smooth_vertex_normals(f_verts, f_faces)
+    final_mesh = trimesh.Trimesh(
+        vertices=f_verts,
+        faces=f_faces,
+        vertex_normals=f_normals,
+        vertex_colors=rgba,
+        process=False,
+    )
 
     export_solid_glb(final_mesh, dest_glb)
     print(f"  Saved GLB -> {dest_glb} ({dest_glb.stat().st_size / 1024.0:.1f} KB, total {time.time() - t0:.1f}s)")
@@ -326,7 +501,10 @@ def main() -> int:
     parser.add_argument("--chunk-size", type=int, default=int(os.environ.get("CHUNK_SIZE", "4096")))
     parser.add_argument("--foreground-ratio", type=float, default=float(os.environ.get("FOREGROUND_RATIO", "0.85")))
     parser.add_argument("--smooth-iters", type=int, default=int(os.environ.get("SMOOTH_ITERS", "10")))
+    parser.add_argument("--color-saturation", type=float, default=float(os.environ.get("COLOR_SATURATION", "1.25")))
+    parser.add_argument("--color-contrast", type=float, default=float(os.environ.get("COLOR_CONTRAST", "1.06")))
     parser.add_argument("--remove-bg", default=os.environ.get("REMOVE_BG", "true"))
+    parser.add_argument("--crop-sheet", default=os.environ.get("CROP_SHEET_FRONT", "true"))
     parser.add_argument("--simplify", default=os.environ.get("SIMPLIFY_MESH", "true"))
     parser.add_argument("--target-faces", type=int, default=int(os.environ.get("TARGET_FACES", "20000")))
     parser.add_argument("--force", default=os.environ.get("FORCE_REBUILD", "false"))
@@ -336,8 +514,8 @@ def main() -> int:
     input_dir = Path(args.input_dir)
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-
     cache_only = parse_bool(args.cache_only, default=False)
+
     pending: list[Path] = []
     if not cache_only:
         images = collect_images(input_dir)
@@ -357,8 +535,8 @@ def main() -> int:
     if not (triposr_dir / "tsr").is_dir():
         print(f"ERROR: TripoSR source directory not found at '{triposr_dir}'.", file=sys.stderr)
         return 1
-    sys.path.insert(0, str(triposr_dir))
 
+    sys.path.insert(0, str(triposr_dir))
     os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
     import torch
 
@@ -370,7 +548,6 @@ def main() -> int:
     from tsr.system import TSR
 
     patch_isosurface_with_skimage()
-
     t_load = time.time()
     model = TSR.from_pretrained(args.model_id, config_name="config.yaml", weight_name="model.ckpt")
     model.renderer.set_chunk_size(max(512, int(args.chunk_size)))
@@ -378,8 +555,11 @@ def main() -> int:
     print(f"Model loaded in {time.time() - t_load:.1f}s")
 
     remove_bg = parse_bool(args.remove_bg, default=True)
+    crop_sheet = parse_bool(args.crop_sheet, default=True)
     simplify_mesh = parse_bool(args.simplify, default=True)
     mc_resolution = max(96, min(256, int(args.mc_resolution)))
+    color_sat = max(0.5, min(2.5, float(args.color_saturation)))
+    color_contrast = max(0.7, min(1.5, float(args.color_contrast)))
 
     rembg_session = None
     if remove_bg or cache_only:
@@ -402,9 +582,12 @@ def main() -> int:
                 img,
                 dest_glb,
                 remove_bg=remove_bg,
+                crop_sheet_front=crop_sheet,
                 foreground_ratio=args.foreground_ratio,
                 mc_resolution=mc_resolution,
                 smooth_iters=args.smooth_iters,
+                color_saturation=color_sat,
+                color_contrast=color_contrast,
                 simplify_mesh=simplify_mesh,
                 target_faces=args.target_faces,
                 rembg_session=rembg_session,
