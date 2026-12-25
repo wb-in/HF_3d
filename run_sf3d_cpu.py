@@ -1,8 +1,18 @@
 """Run Stable Fast 3D (SF3D) 100% locally on CPU inside GitHub Actions.
 
-Requires:
-  1. Accepting the gated license at https://huggingface.co/stabilityai/stable-fast-3d
-  2. Setting HF_TOKEN in GitHub Actions Secrets (Read token)
+Includes:
+  - Square-aspect image guard (prevents squashing when remove_bg=false)
+  - UV-preserving Math 3D Refinement:
+      * Degenerate/zero-area triangle cleanup
+      * Position-welded 3D connected-component floater removal (keeps UV islands intact)
+      * Position-welded Taubin anti-shrink smoothing with displacement safety clamp
+      * Verified outward winding (fixes blind invert() risk)
+      * Seam-continuous area-weighted smooth vertex normals
+  - Color & PBR Material Enhancement:
+      * Vibrance-weighted saturation boost + gentle contrast/brightness & shadow lift
+      * Lossless PNG baseColorTexture (eliminates JPEG chroma subsampling blur)
+      * Metallic/roughness safety caps (prevents non-metals turning dull shiny grey)
+      * Explicit alphaMode="OPAQUE" and doubleSided=True
 """
 
 from __future__ import annotations
@@ -31,6 +41,16 @@ def parse_bool(raw: str | bool, default: bool = True) -> bool:
     return default
 
 
+def pad_to_square_rgba(img: Image.Image) -> Image.Image:
+    w, h = img.size
+    if w == h:
+        return img
+    side = max(w, h)
+    canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    canvas.paste(img, ((side - w) // 2, (side - h) // 2))
+    return canvas
+
+
 def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, rembg_session) -> Image.Image:
     from sf3d.utils import remove_background, resize_foreground
 
@@ -38,7 +58,7 @@ def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, re
         img = opened.copy().convert("RGBA")
 
     if not remove_bg:
-        return img
+        return pad_to_square_rgba(img)
 
     rgba = remove_background(img, rembg_session)
     if rgba.mode != "RGBA":
@@ -55,6 +75,362 @@ def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, re
     return resize_foreground(rgba, clamped_ratio)
 
 
+def _compute_signed_volume_and_outward(verts: np.ndarray, faces: np.ndarray) -> tuple[float, float]:
+    """Compute signed volume (divergence theorem) & fraction of centroid-outward faces."""
+    if len(faces) == 0:
+        return 0.0, 1.0
+    centroid = verts.mean(axis=0)
+    a = verts[faces[:, 0]] - centroid
+    b = verts[faces[:, 1]] - centroid
+    c = verts[faces[:, 2]] - centroid
+    cross_bc = np.cross(b, c)
+    signed_vol = float(np.einsum("ij,ij->i", a, cross_bc).sum() / 6.0)
+
+    e1 = b - a
+    e2 = c - a
+    fn = np.cross(e1, e2)
+    fc = (a + b + c) / 3.0
+    outward_ratio = float((np.einsum("ij,ij->i", fn, fc) > 0.0).mean())
+    return signed_vol, outward_ratio
+
+
+def _weld_vertices(verts: np.ndarray, tol: float) -> tuple[np.ndarray, np.ndarray]:
+    """Weld spatially coinciding UV-split vertices without modifying float precision."""
+    keys = np.round(verts / tol).astype(np.int64)
+    _unique_keys, first_idx, inv = np.unique(
+        keys, axis=0, return_index=True, return_inverse=True
+    )
+    return verts[first_idx].copy(), inv.astype(np.int64)
+
+
+def _remove_3d_floaters(
+    w_faces: np.ndarray,
+    num_w_verts: int,
+    min_ratio: float = 0.015,
+) -> tuple[np.ndarray, int, int]:
+    """Union-find connected components on WELDED 3D graph so UV seams never break."""
+    if len(w_faces) == 0:
+        return np.ones(0, dtype=bool), 0, 0
+
+    parent = list(range(num_w_verts))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra = find(a)
+        rb = find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    for fa, fb, fc in w_faces.tolist():
+        union(fa, fb)
+        union(fb, fc)
+
+    roots = np.fromiter((find(fa) for fa in w_faces[:, 0].tolist()), dtype=np.int64, count=len(w_faces))
+    uniq_roots, counts = np.unique(roots, return_counts=True)
+    max_count = int(counts.max())
+    threshold = max(12, int(max_count * min_ratio))
+    keep_roots = set(uniq_roots[counts >= threshold].tolist())
+    keep_mask = np.fromiter((r in keep_roots for r in roots.tolist()), dtype=bool, count=len(roots))
+    return keep_mask, int(len(uniq_roots)), int(len(keep_roots))
+
+
+def _taubin_smooth_welded(
+    w_verts: np.ndarray,
+    w_faces: np.ndarray,
+    iterations: int,
+    bbox_diag: float,
+    lamb: float = 0.50,
+    nu: float = -0.53,
+) -> np.ndarray:
+    """Anti-shrink Taubin smoothing on welded 3D vertices with displacement safety clamp."""
+    if iterations <= 0 or len(w_faces) == 0:
+        return w_verts
+
+    # Build unique undirected welded edge list (u, v) and mirrored (v, u)
+    e01 = np.sort(w_faces[:, [0, 1]], axis=1)
+    e12 = np.sort(w_faces[:, [1, 2]], axis=1)
+    e20 = np.sort(w_faces[:, [2, 0]], axis=1)
+    edges = np.vstack((e01, e12, e20))
+    edges = edges[edges[:, 0] != edges[:, 1]]
+    if len(edges) == 0:
+        return w_verts
+    edges = np.unique(edges, axis=0)
+
+    src = np.concatenate((edges[:, 0], edges[:, 1]))
+    dst = np.concatenate((edges[:, 1], edges[:, 0]))
+    n_verts = len(w_verts)
+    deg = np.bincount(src, minlength=n_verts).astype(np.float64)
+    has_nbr = deg > 0
+    inv_deg = np.zeros(n_verts, dtype=np.float64)
+    inv_deg[has_nbr] = 1.0 / deg[has_nbr]
+
+    orig = w_verts.copy()
+    cur = w_verts.astype(np.float64, copy=True)
+    nbr_sum = np.empty_like(cur)
+
+    for _ in range(iterations):
+        for factor in (lamb, nu):
+            nbr_sum.fill(0.0)
+            np.add.at(nbr_sum, src, cur[dst])
+            avg = nbr_sum * inv_deg[:, None]
+            cur[has_nbr] += factor * (avg[has_nbr] - cur[has_nbr])
+
+    # Clamp maximum displacement per vertex so thin parts never pinch/collapse
+    max_disp = max(bbox_diag * 0.012, 1e-5)
+    delta = cur - orig
+    dist = np.linalg.norm(delta, axis=1, keepdims=True)
+    scale = np.where(dist > max_disp, max_disp / np.maximum(dist, 1e-12), 1.0)
+    return (orig + delta * scale).astype(np.float32)
+
+
+def _compute_welded_smooth_normals(
+    w_verts: np.ndarray,
+    w_faces: np.ndarray,
+) -> np.ndarray:
+    """Area-weighted smooth vertex normals on the welded 3D graph (no UV seam creases)."""
+    w_normals = np.zeros((len(w_verts), 3), dtype=np.float64)
+    if len(w_faces) == 0:
+        w_normals[:, 1] = 1.0
+        return w_normals.astype(np.float32)
+
+    v0 = w_verts[w_faces[:, 0]].astype(np.float64)
+    v1 = w_verts[w_faces[:, 1]].astype(np.float64)
+    v2 = w_verts[w_faces[:, 2]].astype(np.float64)
+    fn = np.cross(v1 - v0, v2 - v0)
+
+    np.add.at(w_normals, w_faces[:, 0], fn)
+    np.add.at(w_normals, w_faces[:, 1], fn)
+    np.add.at(w_normals, w_faces[:, 2], fn)
+
+    norms = np.linalg.norm(w_normals, axis=1, keepdims=True)
+    good = norms[:, 0] > 1e-12
+    w_normals[good] /= norms[good]
+    w_normals[~good] = np.array([0.0, 1.0, 0.0])
+    return w_normals.astype(np.float32)
+
+
+def _compact_mesh(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    uvs: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    used = np.unique(faces)
+    remap = np.full(len(verts), -1, dtype=np.int64)
+    remap[used] = np.arange(len(used), dtype=np.int64)
+    out_verts = verts[used]
+    out_uvs = uvs[used] if uvs is not None else None
+    out_faces = remap[faces]
+    return out_verts, out_faces, out_uvs
+
+
+def enhance_albedo_and_material(
+    material,
+    *,
+    saturation: float,
+    contrast: float,
+    brightness: float,
+    max_metallic: float,
+    min_roughness: float,
+    tex_res: int,
+):
+    """Enhance SF3D baked albedo saturation/vibrance/contrast & fix PBR washout."""
+    from trimesh.visual.material import PBRMaterial
+
+    orig_base = getattr(material, "baseColorTexture", None)
+    orig_normal = getattr(material, "normalTexture", None)
+    raw_metallic = float(getattr(material, "metallicFactor", 0.0) or 0.0)
+    raw_roughness = float(getattr(material, "roughnessFactor", 0.65) or 0.65)
+
+    enhanced_base = None
+    if orig_base is not None:
+        rgb_u8 = np.asarray(orig_base.convert("RGB"), dtype=np.uint8)
+        rgb = rgb_u8.astype(np.float32) / 255.0
+
+        # Protect pure-black unmapped UV gutters
+        valid = rgb.max(axis=-1) > 0.018
+        if np.any(valid):
+            vp = rgb[valid]
+            cmax_b = vp.max(axis=-1)
+            cmin_b = vp.min(axis=-1)
+            sat_b = float(((cmax_b - cmin_b) / np.maximum(cmax_b, 1e-6)).mean())
+            luma_b = 0.2126 * vp[:, 0] + 0.7152 * vp[:, 1] + 0.0722 * vp[:, 2]
+            avg_lum_b = float(luma_b.mean())
+            med_lum_b = float(np.median(luma_b))
+
+            out = vp.copy()
+            # Gentle bounded shadow lift only if texture baked slightly dark
+            gamma = 1.0
+            if 0.08 < med_lum_b < 0.44:
+                gamma = float(np.clip(np.log(0.44) / np.log(med_lum_b), 0.86, 1.0))
+                out = np.power(np.clip(out, 0.0, 1.0), gamma)
+
+            # Contrast pivot + subtle brightness lift
+            out = (out - 0.5) * contrast + 0.5
+            out = out * brightness
+            out = np.clip(out, 0.0, 1.0)
+
+            # Vibrance-weighted saturation boost (keeps neutrals grey & avoids neon clipping)
+            luma = (0.2126 * out[:, 0] + 0.7152 * out[:, 1] + 0.0722 * out[:, 2])[:, None]
+            cmax = out.max(axis=-1, keepdims=True)
+            cmin = out.min(axis=-1, keepdims=True)
+            sat_norm = (cmax - cmin) / np.maximum(cmax, 1e-6)
+            boost = 1.0 + (saturation - 1.0) * (1.0 - 0.50 * sat_norm)
+            out = np.clip(luma + (out - luma) * boost, 0.0, 1.0)
+
+            cmax_a = out.max(axis=-1)
+            cmin_a = out.min(axis=-1)
+            sat_a = float(((cmax_a - cmin_a) / np.maximum(cmax_a, 1e-6)).mean())
+            avg_lum_a = float((0.2126 * out[:, 0] + 0.7152 * out[:, 1] + 0.0722 * out[:, 2]).mean())
+
+            rgb[valid] = out
+            print(
+                f"  [color] Albedo enhanced: avg_sat {sat_b:.3f} -> {sat_a:.3f}, "
+                f"avg_lum {avg_lum_b:.3f} -> {avg_lum_a:.3f} "
+                f"(sat={saturation:.2f}x, contrast={contrast:.2f}, gamma={gamma:.2f}, PNG)"
+            )
+
+        enhanced_base = Image.fromarray(np.clip(rgb * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8), mode="RGB")
+        # Lossless PNG eliminates JPEG 4:2:0 chroma blur & color dulling
+        enhanced_base.format = "PNG"
+
+    normal_tex = None
+    if orig_normal is not None:
+        normal_tex = orig_normal.convert("RGB")
+        # Lossless normal map at 512px; compact JPEG at 1024px+
+        normal_tex.format = "PNG" if tex_res <= 512 else "JPEG"
+
+    metallic = float(np.clip(min(raw_metallic, max_metallic), 0.0, 1.0))
+    roughness = float(np.clip(max(raw_roughness, min_roughness), 0.0, 1.0))
+    print(
+        f"  [color] PBR factors: metallic {raw_metallic:.3f} -> {metallic:.3f} (cap={max_metallic:.2f}), "
+        f"roughness {raw_roughness:.3f} -> {roughness:.3f} (min={min_roughness:.2f}), "
+        f"OPAQUE + doubleSided"
+    )
+
+    return PBRMaterial(
+        baseColorTexture=enhanced_base,
+        normalTexture=normal_tex,
+        metallicFactor=metallic,
+        roughnessFactor=roughness,
+        alphaMode="OPAQUE",
+        doubleSided=True,
+    )
+
+
+def refine_sf3d_mesh_uv_safe(
+    mesh,
+    *,
+    smooth_iters: int,
+    saturation: float,
+    contrast: float,
+    brightness: float,
+    max_metallic: float,
+    min_roughness: float,
+    tex_res: int,
+):
+    """Apply UV-preserving Math 3D cleanup, smoothing, winding check & color enhancement."""
+    import trimesh
+
+    verts = np.asarray(mesh.vertices, dtype=np.float32).copy()
+    faces = np.asarray(mesh.faces, dtype=np.int64).copy()
+    uvs = getattr(mesh.visual, "uv", None)
+    if uvs is not None:
+        uvs = np.asarray(uvs, dtype=np.float32).copy()
+    orig_mat = getattr(mesh.visual, "material", None)
+
+    raw_v, raw_f = len(verts), len(faces)
+    if raw_v == 0 or raw_f == 0:
+        raise RuntimeError("SF3D produced an empty mesh.")
+
+    # 1. Remove repeated-index & degenerate zero-area triangles (UV-safe)
+    v0 = verts[faces[:, 0]]
+    v1 = verts[faces[:, 1]]
+    v2 = verts[faces[:, 2]]
+    cross = np.cross(v1 - v0, v2 - v0)
+    area2 = np.einsum("ij,ij->i", cross, cross)
+    distinct = (
+        (faces[:, 0] != faces[:, 1])
+        & (faces[:, 1] != faces[:, 2])
+        & (faces[:, 0] != faces[:, 2])
+    )
+    keep_valid = distinct & (area2 > 1e-15)
+    dropped_deg = int((~keep_valid).sum())
+    faces = faces[keep_valid]
+    verts, faces, uvs = _compact_mesh(verts, faces, uvs)
+
+    # Compute spatial tolerance from bounding box diagonal
+    bbox_min = verts.min(axis=0)
+    bbox_max = verts.max(axis=0)
+    bbox_diag = float(np.linalg.norm(bbox_max - bbox_min))
+    weld_tol = max(bbox_diag * 1e-5, 1e-6)
+
+    # 2. Weld spatially coinciding UV-split vertices & remove true 3D floater blobs
+    w_verts, inv = _weld_vertices(verts, weld_tol)
+    w_faces = inv[faces]
+    keep_comp, total_comps, kept_comps = _remove_3d_floaters(w_faces, len(w_verts), min_ratio=0.015)
+    dropped_floaters = int((~keep_comp).sum())
+    if dropped_floaters > 0 and keep_comp.any():
+        faces = faces[keep_comp]
+        verts, faces, uvs = _compact_mesh(verts, faces, uvs)
+        w_verts, inv = _weld_vertices(verts, weld_tol)
+        w_faces = inv[faces]
+    print(
+        f"  [math-3d] Raw: {raw_v} verts / {raw_f} tris | dropped {dropped_deg} degenerate tris | "
+        f"3D components: {total_comps} -> kept {kept_comps} (dropped {dropped_floaters} floater tris, "
+        f"UV-split verts={len(verts)}, unique 3D verts={len(w_verts)})"
+    )
+
+    # 3. UV-preserving position-welded Taubin anti-shrink smoothing
+    clamped_iters = max(0, min(30, int(smooth_iters)))
+    if clamped_iters > 0:
+        w_verts = _taubin_smooth_welded(w_verts, w_faces, clamped_iters, bbox_diag)
+        verts = w_verts[inv]
+        print(f"  [math-3d] UV-safe Taubin smoothing completed ({clamped_iters} iters, anti-shrink clamped)")
+
+    # 4. Verified outward winding (protects against blind invert() inside SF3D)
+    signed_vol, out_ratio = _compute_signed_volume_and_outward(w_verts, w_faces)
+    flipped = False
+    if signed_vol < -1e-6 or (abs(signed_vol) <= 1e-6 and out_ratio < 0.45):
+        faces = faces[:, [0, 2, 1]]
+        w_faces = w_faces[:, [0, 2, 1]]
+        flipped = True
+        signed_vol, out_ratio = _compute_signed_volume_and_outward(w_verts, w_faces)
+    print(
+        f"  [math-3d] Outward winding verified (flipped={flipped}, "
+        f"signed_vol={signed_vol:+.5f}, outward={out_ratio * 100.0:.1f}%)"
+    )
+
+    # 5. Seamless welded smooth vertex normals
+    w_normals = _compute_welded_smooth_normals(w_verts, w_faces)
+    normals = w_normals[inv]
+
+    # 6. Color saturation / vibrance enhancement + opaque double-sided PBR material
+    material = enhance_albedo_and_material(
+        orig_mat,
+        saturation=saturation,
+        contrast=contrast,
+        brightness=brightness,
+        max_metallic=max_metallic,
+        min_roughness=min_roughness,
+        tex_res=tex_res,
+    )
+
+    visual = trimesh.visual.texture.TextureVisuals(uv=uvs, material=material)
+    refined = trimesh.Trimesh(
+        vertices=verts,
+        faces=faces,
+        vertex_normals=normals,
+        visual=visual,
+        process=False,
+    )
+    return refined
+
+
 def collect_images(input_dir: Path) -> list[Path]:
     if not input_dir.exists():
         return []
@@ -64,7 +440,7 @@ def collect_images(input_dir: Path) -> list[Path]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run Stable Fast 3D (SF3D) locally on CPU.")
+    parser = argparse.ArgumentParser(description="Run Stable Fast 3D (SF3D) locally on CPU with math & color refinement.")
     parser.add_argument("--sf3d-dir", default=os.environ.get("SF3D_DIR", ".sf3d_src"))
     parser.add_argument("--input-dir", default=os.environ.get("INPUT_DIR", "input"))
     parser.add_argument("--output-dir", default=os.environ.get("OUTPUT_DIR", "download"))
@@ -73,6 +449,12 @@ def main() -> int:
     parser.add_argument("--remesh-option", choices=["none", "triangle", "quad"], default=os.environ.get("REMESH_OPTION", "none"))
     parser.add_argument("--target-vertex-count", type=int, default=int(os.environ.get("TARGET_VERTEX_COUNT", "-1")))
     parser.add_argument("--foreground-ratio", type=float, default=float(os.environ.get("FOREGROUND_RATIO", "0.85")))
+    parser.add_argument("--smooth-iters", type=int, default=int(os.environ.get("SMOOTH_ITERS", "6")))
+    parser.add_argument("--color-saturation", type=float, default=float(os.environ.get("COLOR_SATURATION", "1.45")))
+    parser.add_argument("--color-contrast", type=float, default=float(os.environ.get("COLOR_CONTRAST", "1.08")))
+    parser.add_argument("--color-brightness", type=float, default=float(os.environ.get("COLOR_BRIGHTNESS", "1.04")))
+    parser.add_argument("--max-metallic", type=float, default=float(os.environ.get("MAX_METALLIC", "0.18")))
+    parser.add_argument("--min-roughness", type=float, default=float(os.environ.get("MIN_ROUGHNESS", "0.48")))
     parser.add_argument("--remove-bg", default=os.environ.get("REMOVE_BG", "true"))
     parser.add_argument("--force", default=os.environ.get("FORCE_REBUILD", "false"))
     parser.add_argument("--cache-only", default=os.environ.get("CACHE_ONLY", "false"))
@@ -80,8 +462,8 @@ def main() -> int:
 
     os.environ["SF3D_USE_CPU"] = "1"
     cache_only = parse_bool(args.cache_only, default=False)
-    hf_token = os.environ.get("HF_TOKEN", "").strip()
 
+    hf_token = os.environ.get("HF_TOKEN", "").strip()
     if not hf_token:
         hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
         has_cached = any(hf_home.rglob("model.safetensors")) if hf_home.exists() else False
@@ -107,6 +489,7 @@ def main() -> int:
         if not images:
             print(f"No images found in '{input_dir}/'. Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}.")
             return 0
+
         force = parse_bool(args.force, default=False)
         pending = [img for img in images if force or not (output_dir / f"{img.stem}_sf3d.glb").exists()]
         for img in images:
@@ -123,13 +506,13 @@ def main() -> int:
     if not (sf3d_dir / "sf3d").is_dir():
         print(f"ERROR: SF3D source directory not found at '{sf3d_dir}'.", file=sys.stderr)
         return 1
-    sys.path.insert(0, str(sf3d_dir))
 
+    sys.path.insert(0, str(sf3d_dir))
     import torch
 
     cpu_threads = os.cpu_count() or 2
     torch.set_num_threads(cpu_threads)
-    print(f"Running local CPU SF3D (PyTorch {torch.__version__}, threads={cpu_threads})")
+    print(f"Running local CPU SF3D + Math 3D & Color Refinement (PyTorch {torch.__version__}, threads={cpu_threads})")
 
     from sf3d.system import SF3D
 
@@ -170,23 +553,41 @@ def main() -> int:
         return 0
 
     tex_res = max(256, min(2048, int(args.texture_resolution)))
+    color_sat = max(0.5, min(2.5, float(args.color_saturation)))
+    color_contrast = max(0.7, min(1.5, float(args.color_contrast)))
+    color_bright = max(0.7, min(1.4, float(args.color_brightness)))
+    max_metallic = max(0.0, min(1.0, float(args.max_metallic)))
+    min_roughness = max(0.0, min(1.0, float(args.min_roughness)))
+
     succeeded = 0
     failures: list[tuple[Path, str]] = []
-
     for img in pending:
         dest_glb = output_dir / f"{img.stem}_sf3d.glb"
         t0 = time.time()
-        print(f"\nProcessing {img.name} -> {dest_glb} (tex={tex_res}, remesh={args.remesh_option})")
+        print(
+            f"\nProcessing {img.name} -> {dest_glb} "
+            f"(tex={tex_res}, remesh={args.remesh_option}, smooth={args.smooth_iters}, sat={color_sat:.2f}x)"
+        )
         try:
             image = prepare_image(img, remove_bg, args.foreground_ratio, rembg_session)
             with torch.no_grad():
-                mesh, _glob_dict = model.run_image(
+                raw_mesh, _glob_dict = model.run_image(
                     [image],
                     bake_resolution=tex_res,
                     remesh=args.remesh_option,
                     vertex_count=int(args.target_vertex_count),
                 )
-            mesh.export(str(dest_glb), include_normals=True)
+            refined = refine_sf3d_mesh_uv_safe(
+                raw_mesh,
+                smooth_iters=args.smooth_iters,
+                saturation=color_sat,
+                contrast=color_contrast,
+                brightness=color_bright,
+                max_metallic=max_metallic,
+                min_roughness=min_roughness,
+                tex_res=tex_res,
+            )
+            refined.export(str(dest_glb), file_type="glb", include_normals=True)
             if not dest_glb.exists() or dest_glb.stat().st_size == 0:
                 raise RuntimeError(f"Failed to export non-empty GLB to {dest_glb}")
             print(
