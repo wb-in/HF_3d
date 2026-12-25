@@ -41,10 +41,10 @@ on:
         type: string
         default: "1.08"
       max_metallic:
-        description: "Cap excessive metallic factor (0.18 prevents grey washed-out non-metals; 1.0 = raw)"
+        description: "Cap excessive metallic factor (0.22 keeps color rich with subtle sheen; 1.0 = raw)"
         required: false
         type: string
-        default: "0.18"
+        default: "0.22"
       min_roughness:
         description: "Minimum roughness factor (0.48 prevents harsh glare washout; 0.0 = raw)"
         required: false
@@ -52,6 +52,11 @@ on:
         default: "0.48"
       remove_bg:
         description: "Automatically remove image background (rembg CPU)"
+        required: false
+        type: boolean
+        default: true
+      crop_sheet_front:
+        description: "Auto-isolate front subject on multi-view Front/Back sheets"
         required: false
         type: boolean
         default: true
@@ -157,6 +162,7 @@ jobs:
           RAW_MAX_MET: ${{ inputs.max_metallic }}
           RAW_MIN_ROUGH: ${{ inputs.min_roughness }}
           RAW_REMOVE_BG: ${{ inputs.remove_bg }}
+          RAW_CROP_SHEET: ${{ inputs.crop_sheet_front }}
           RAW_FORCE: ${{ inputs.force_rebuild }}
           RAW_CACHE_ONLY: ${{ inputs.cache_only }}
         run: |
@@ -166,13 +172,52 @@ jobs:
           export SMOOTH_ITERS="${RAW_SMOOTH:-6}"
           export COLOR_SATURATION="${RAW_SAT:-1.45}"
           export COLOR_CONTRAST="${RAW_CONTRAST:-1.08}"
-          export MAX_METALLIC="${RAW_MAX_MET:-0.18}"
+          export MAX_METALLIC="${RAW_MAX_MET:-0.22}"
           export MIN_ROUGHNESS="${RAW_MIN_ROUGH:-0.48}"
           if [ "$RAW_REMOVE_BG" = "false" ]; then export REMOVE_BG="false"; else export REMOVE_BG="true"; fi
+          if [ "$RAW_CROP_SHEET" = "false" ]; then export CROP_SHEET_FRONT="false"; else export CROP_SHEET_FRONT="true"; fi
           if [ "$RAW_FORCE" = "true" ]; then export FORCE_REBUILD="true"; else export FORCE_REBUILD="false"; fi
           if [ "$RAW_CACHE_ONLY" = "true" ]; then export CACHE_ONLY="true"; else export CACHE_ONLY="false"; fi
           source .sf3d_venv/bin/activate
           python run_sf3d_cpu.py
+
+      - name: Refresh download/models.json manifest
+        if: inputs.cache_only != true
+        run: |
+          python - << 'PYEOF'
+          import json
+          from pathlib import Path
+          repo = "wb-in/HF_3d"
+          dl = Path("download")
+          inp = Path("input")
+          thumbs = {p.stem.lower(): p.name for p in inp.iterdir() if p.is_file() and p.suffix.lower() in {".png",".jpg",".jpeg",".webp"}} if inp.exists() else {}
+          models = []
+          for p in sorted(dl.glob("*.glb")):
+              stem = p.stem
+              lower = stem.lower()
+              engine = "SF3D" if lower.endswith("_sf3d") else ("Hunyuan3D" if "hunyuan" in lower else ("TripoSG" if "triposg" in lower else "TripoSR"))
+              base = stem
+              for suf in ("_sf3d", "_hunyuan", "_triposg"):
+                  if base.lower().endswith(suf):
+                      base = base[:-len(suf)]
+              thumb = thumbs.get(base.lower())
+              models.append({
+                  "id": p.name,
+                  "filename": p.name,
+                  "name": base,
+                  "engine": engine,
+                  "sizeBytes": p.stat().st_size,
+                  "updatedAt": None,
+                  "modelUrl": f"download/{p.name}",
+                  "fallbackUrl": f"https://raw.githubusercontent.com/{repo}/main/download/{p.name}",
+                  "downloadUrl": f"https://raw.githubusercontent.com/{repo}/main/download/{p.name}",
+                  "thumbUrl": f"input/{thumb}" if thumb else None,
+                  "thumbFallbackUrl": f"https://raw.githubusercontent.com/{repo}/main/input/{thumb}" if thumb else None,
+                  "githubUrl": f"https://github.com/{repo}/blob/main/download/{p.name}",
+              })
+          (dl / "models.json").write_text(json.dumps({"repoUrl": f"https://github.com/{repo}", "models": models}, indent=2) + "\n", encoding="utf-8")
+          print(f"Updated download/models.json with {len(models)} models.")
+          PYEOF
 
       - name: Commit generated SF3D .glb assets to download/
         if: inputs.cache_only != true
