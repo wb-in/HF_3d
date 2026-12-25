@@ -216,7 +216,7 @@ def _filter_clean_faces(verts: np.ndarray, faces: np.ndarray) -> tuple[np.ndarra
     v2 = verts[faces[:, 2]]
     cross = np.cross(v1 - v0, v2 - v0)
     area2 = np.einsum("ij,ij->i", cross, cross)
-    valid = distinct & (area2 > 1e-15)
+    valid = distinct & (area2 > 1e-22)
     dropped_deg = int((~valid).sum())
     faces = faces[valid]
 
