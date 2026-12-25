@@ -9,6 +9,8 @@ Includes:
       * Verified outward winding (fixes blind invert() risk)
       * Seam-continuous area-weighted smooth vertex normals
   - Color & PBR Material Enhancement:
+      * 3D-neighbor UV healer for pure-black unbaked gutter triangles (prevents black speckles)
+      * 8-pass UV gutter color bleed (prevents dark seam edges in mipmaps/filtering)
       * Vibrance-weighted saturation boost + gentle contrast/brightness & shadow lift
       * Lossless PNG baseColorTexture (eliminates JPEG chroma subsampling blur)
       * Metallic/roughness safety caps (prevents non-metals turning dull shiny grey)
@@ -22,6 +24,7 @@ import os
 import sys
 import time
 import traceback
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -293,6 +296,237 @@ def _compact_mesh(
     return out_verts, out_faces, out_uvs
 
 
+def _dilate_uv_gutters_u8(
+    rgb_u8: np.ndarray,
+    passes: int = 8,
+    black_thresh: int = 4,
+) -> tuple[np.ndarray, int]:
+    """Bleed painted UV island border colors into pure-black unmapped gutters (no wrap-around)."""
+    out = np.asarray(rgb_u8, dtype=np.uint8).copy()
+    if out.ndim != 3 or out.shape[2] < 3 or passes <= 0:
+        return out, 0
+
+    valid = out[:, :, :3].max(axis=-1) > black_thresh
+    if not np.any(valid) or np.all(valid):
+        return out, 0
+
+    total_filled = 0
+    h, w = valid.shape
+    zero_i32 = np.int32(0)
+    work = out[:, :, :3].astype(np.int32)
+    for _ in range(int(passes)):
+        empty = ~valid
+        if not np.any(empty):
+            break
+
+        acc = np.zeros((h, w, 3), dtype=np.int32)
+        cnt = np.zeros((h, w), dtype=np.int32)
+
+        # 4-neighbor slices (avoids wrap-around bleeding across opposite UV atlas borders)
+        v_up = valid[:-1, :]
+        acc[1:, :] += np.where(v_up[:, :, None], work[:-1, :, :], zero_i32)
+        cnt[1:, :] += v_up.astype(np.int32)
+
+        v_dn = valid[1:, :]
+        acc[:-1, :] += np.where(v_dn[:, :, None], work[1:, :, :], zero_i32)
+        cnt[:-1, :] += v_dn.astype(np.int32)
+
+        v_lt = valid[:, :-1]
+        acc[:, 1:] += np.where(v_lt[:, :, None], work[:, :-1, :], zero_i32)
+        cnt[:, 1:] += v_lt.astype(np.int32)
+
+        v_rt = valid[:, 1:]
+        acc[:, :-1] += np.where(v_rt[:, :, None], work[:, 1:, :], zero_i32)
+        cnt[:, :-1] += v_rt.astype(np.int32)
+
+        fill_mask = empty & (cnt > 0)
+        if not np.any(fill_mask):
+            break
+
+        c_fill = cnt[fill_mask][:, None]
+        work[fill_mask] = (acc[fill_mask] + (c_fill // 2)) // c_fill
+        valid[fill_mask] = True
+        total_filled += int(fill_mask.sum())
+
+    out[:, :, :3] = np.clip(work, 0, 255).astype(np.uint8)
+    return out, total_filled
+
+
+def _heal_unbaked_uv_triangles(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    uvs: np.ndarray | None,
+    w_faces: np.ndarray,
+    inv: np.ndarray,
+    base_rgb_u8: np.ndarray | None,
+    black_thresh: int = 4,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray, int, int, int]:
+    """Repair pure-black unbaked UV gutter triangles using nearest painted 3D neighbor UVs.
+
+    Only affected triangle corners are duplicated so all painted triangles remain untouched.
+    """
+    if uvs is None or base_rgb_u8 is None or len(faces) == 0:
+        return verts, faces, uvs, inv, 0, 0, 0
+
+    h, w = base_rgb_u8.shape[:2]
+    if h == 0 or w == 0:
+        return verts, faces, uvs, inv, 0, 0, 0
+
+    rgb = base_rgb_u8[:, :, :3]
+
+    def _sample_black(pts_uv: np.ndarray, flip_v: bool) -> np.ndarray:
+        u = np.clip(pts_uv[:, 0], 0.0, 1.0 - 1e-6)
+        v = np.clip(pts_uv[:, 1], 0.0, 1.0 - 1e-6)
+        if flip_v:
+            v = 1.0 - v
+        x = np.clip((u * w).astype(np.int64), 0, w - 1)
+        y = np.clip((v * h).astype(np.int64), 0, h - 1)
+        return rgb[y, x].max(axis=-1) <= black_thresh
+
+    def _bad_face_mask(cur_faces: np.ndarray, cur_uvs: np.ndarray, flip_v: bool) -> np.ndarray:
+        uv0 = cur_uvs[cur_faces[:, 0]]
+        uv1 = cur_uvs[cur_faces[:, 1]]
+        uv2 = cur_uvs[cur_faces[:, 2]]
+        uvc = (uv0 + uv1 + uv2) / 3.0
+        m01 = (uv0 + uv1) * 0.5
+        m12 = (uv1 + uv2) * 0.5
+        m20 = (uv2 + uv0) * 0.5
+        return (
+            _sample_black(uvc, flip_v)
+            | _sample_black(uv0, flip_v)
+            | _sample_black(uv1, flip_v)
+            | _sample_black(uv2, flip_v)
+            | _sample_black(m01, flip_v)
+            | _sample_black(m12, flip_v)
+            | _sample_black(m20, flip_v)
+        )
+
+    # Auto-detect V-axis convention between in-memory trimesh UVs and image rows
+    uv_cent = (uvs[faces[:, 0]] + uvs[faces[:, 1]] + uvs[faces[:, 2]]) / 3.0
+    cnt_flip = int(_sample_black(uv_cent, flip_v=True).sum())
+    cnt_raw = int(_sample_black(uv_cent, flip_v=False).sum())
+    flip_v = cnt_flip <= cnt_raw
+    best_cent_bad = min(cnt_flip, cnt_raw)
+
+    # Safety guard: skip if >25% of faces look black (e.g., genuinely black object)
+    if best_cent_bad > int(len(faces) * 0.25):
+        print(
+            f"  [color] Skipping black-UV heal (flip_bad={cnt_flip}, raw_bad={cnt_raw} "
+            f"exceeds 25% of {len(faces)} tris)"
+        )
+        return verts, faces, uvs, inv, best_cent_bad, 0, best_cent_bad
+
+    bad_mask = _bad_face_mask(faces, uvs, flip_v)
+    bad_before = int(bad_mask.sum())
+    if bad_before == 0:
+        return verts, faces, uvs, inv, 0, 0, 0
+
+    if bad_before >= len(faces):
+        return verts, faces, uvs, inv, bad_before, 0, bad_before
+
+    # Build welded 3D edge adjacency (keeps UV seams connected across the 3D surface)
+    edge_to_faces: dict[tuple[int, int], list[int]] = {}
+    wf_list = w_faces.tolist()
+    for fi, (a, b, c) in enumerate(wf_list):
+        e0 = (a, b) if a < b else (b, a)
+        e1 = (b, c) if b < c else (c, b)
+        e2 = (c, a) if c < a else (a, c)
+        edge_to_faces.setdefault(e0, []).append(fi)
+        edge_to_faces.setdefault(e1, []).append(fi)
+        edge_to_faces.setdefault(e2, []).append(fi)
+
+    adj: list[list[int]] = [[] for _ in range(len(faces))]
+    for inc in edge_to_faces.values():
+        if 1 < len(inc) <= 16:
+            for i in inc:
+                for j in inc:
+                    if i != j:
+                        adj[i].append(j)
+
+    # Multi-source BFS from painted boundary faces to every bad triangle
+    donor = np.full(len(faces), -1, dtype=np.int64)
+    good_indices = np.flatnonzero(~bad_mask)
+    donor[good_indices] = good_indices
+
+    queue: deque[int] = deque()
+    bad_list = bad_mask.tolist()
+    for gi in good_indices.tolist():
+        if any(bad_list[nb] for nb in adj[gi]):
+            queue.append(gi)
+
+    while queue:
+        cur = queue.popleft()
+        src = int(donor[cur])
+        for nb in adj[cur]:
+            if donor[nb] == -1:
+                donor[nb] = src
+                queue.append(nb)
+
+    # Fallback: vertex-welded BFS for any remaining bad triangle (e.g. pinch corner)
+    remaining = np.flatnonzero(donor == -1)
+    if len(remaining) > 0:
+        vert_to_faces: dict[int, list[int]] = {}
+        for fi, (a, b, c) in enumerate(wf_list):
+            vert_to_faces.setdefault(a, []).append(fi)
+            vert_to_faces.setdefault(b, []).append(fi)
+            vert_to_faces.setdefault(c, []).append(fi)
+        vqueue: deque[int] = deque()
+        seen_seed: set[int] = set()
+        for bi in remaining.tolist():
+            a, b, c = wf_list[bi]
+            for wv in (a, b, c):
+                for nb in vert_to_faces.get(wv, ()):
+                    if donor[nb] != -1 and nb not in seen_seed:
+                        seen_seed.add(nb)
+                        vqueue.append(nb)
+        while vqueue:
+            cur = vqueue.popleft()
+            src = int(donor[cur])
+            a, b, c = wf_list[cur]
+            for wv in (a, b, c):
+                for nb in vert_to_faces.get(wv, ()):
+                    if donor[nb] == -1:
+                        donor[nb] = src
+                        vqueue.append(nb)
+
+    # Duplicate ONLY corners of remapped bad triangles so painted triangles are untouched
+    bad_indices = np.flatnonzero(bad_mask)
+    new_verts_list: list[np.ndarray] = []
+    new_uvs_list: list[np.ndarray] = []
+    new_inv_list: list[np.ndarray] = []
+    out_faces = faces.copy()
+    next_vid = len(verts)
+    remapped = 0
+
+    for bi in bad_indices.tolist():
+        d = int(donor[bi])
+        if d < 0:
+            continue
+        f_bad = out_faces[bi]
+        donor_uv = uvs[faces[d]].mean(axis=0).astype(np.float32)
+
+        new_verts_list.append(verts[f_bad])
+        new_uvs_list.append(np.repeat(donor_uv[None, :], 3, axis=0))
+        new_inv_list.append(inv[f_bad])
+        out_faces[bi] = np.array([next_vid, next_vid + 1, next_vid + 2], dtype=np.int64)
+        next_vid += 3
+        remapped += 1
+
+    if remapped > 0:
+        out_verts = np.vstack((verts, *new_verts_list))
+        out_uvs = np.vstack((uvs, *new_uvs_list))
+        out_inv = np.concatenate((inv, *new_inv_list))
+    else:
+        out_verts, out_uvs, out_inv = verts, uvs, inv
+
+    black_after = int(_bad_face_mask(out_faces, out_uvs, flip_v).sum())
+    print(
+        f"  [color] Healed {remapped} unbaked black UV tris "
+        f"(black_tris {bad_before} -> {black_after}, flip_v={flip_v})"
+    )
+    return out_verts, out_faces, out_uvs, out_inv, bad_before, remapped, black_after
+
+
 def enhance_albedo_and_material(
     material,
     *,
@@ -359,7 +593,11 @@ def enhance_albedo_and_material(
                 f"(sat={saturation:.2f}x, contrast={contrast:.2f}, gamma={gamma:.2f}, PNG)"
             )
 
-        enhanced_base = Image.fromarray(np.clip(rgb * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8), mode="RGB")
+        out_u8 = np.clip(rgb * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+        out_u8, filled_px = _dilate_uv_gutters_u8(out_u8, passes=8, black_thresh=4)
+        if filled_px > 0:
+            print(f"  [color] UV gutter bleed: filled {filled_px} black border pixels (8 passes)")
+        enhanced_base = Image.fromarray(out_u8, mode="RGB")
         # Lossless PNG eliminates JPEG 4:2:0 chroma blur & color dulling
         enhanced_base.format = "PNG"
 
@@ -500,11 +738,19 @@ def refine_sf3d_mesh_uv_safe(
         f"signed_vol={signed_vol:+.5f}, outward={out_ratio * 100.0:.1f}%, open_edges={_open_edges})"
     )
 
-    # 5. Seamless welded smooth vertex normals
+    # 5. Heal pure-black unbaked UV gutter triangles via welded 3D-neighbor BFS
+    orig_base = getattr(orig_mat, "baseColorTexture", None) if orig_mat is not None else None
+    if uvs is not None and orig_base is not None:
+        base_rgb_u8 = np.asarray(orig_base.convert("RGB"), dtype=np.uint8)
+        verts, faces, uvs, inv, _b_before, _b_fixed, _b_after = _heal_unbaked_uv_triangles(
+            verts, faces, uvs, w_faces, inv, base_rgb_u8, black_thresh=4
+        )
+
+    # 6. Seamless welded smooth vertex normals (covers any duplicated seam corners too)
     w_normals = _compute_welded_smooth_normals(w_verts, w_faces)
     normals = w_normals[inv]
 
-    # 6. Color saturation / vibrance enhancement + opaque double-sided PBR material
+    # 7. Color saturation / vibrance enhancement + UV gutter bleed + opaque double-sided PBR
     material = enhance_albedo_and_material(
         orig_mat,
         saturation=saturation,
