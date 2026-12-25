@@ -14,48 +14,6 @@
       "thumbUrl": "input/cat.jpg",
       "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/cat.jpg",
       "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/cat.glb"
-    },
-    {
-      "id": "cat_sf3d.glb",
-      "filename": "cat_sf3d.glb",
-      "name": "cat",
-      "engine": "SF3D",
-      "sizeBytes": 976440,
-      "updatedAt": null,
-      "modelUrl": "download/cat_sf3d.glb",
-      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/cat_sf3d.glb",
-      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/cat_sf3d.glb",
-      "thumbUrl": "input/cat.jpg",
-      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/cat.jpg",
-      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/cat_sf3d.glb"
-    },
-    {
-      "id": "chair.glb",
-      "filename": "chair.glb",
-      "name": "chair",
-      "engine": "TripoSR",
-      "sizeBytes": 521452,
-      "updatedAt": null,
-      "modelUrl": "download/chair.glb",
-      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/chair.glb",
-      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/chair.glb",
-      "thumbUrl": "input/chair.png",
-      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/chair.png",
-      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/chair.glb"
-    },
-    {
-      "id": "chair_sf3d.glb",
-      "filename": "chair_sf3d.glb",
-      "name": "chair",
-      "engine": "SF3D",
-      "sizeBytes": 949612,
-      "updatedAt": null,
-      "modelUrl": "download/chair_sf3d.glb",
-      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/chair_sf3d.glb",
-      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/chair_sf3d.glb",
-      "thumbUrl": "input/chair.png",
-      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/chair.png",
-      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/chair_sf3d.glb"
     }
   ]
 }
