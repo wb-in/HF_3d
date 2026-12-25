@@ -2,20 +2,6 @@
   "repoUrl": "https://github.com/wb-in/HF_3d",
   "models": [
     {
-      "id": "1000977878.glb",
-      "filename": "1000977878.glb",
-      "name": "1000977878",
-      "engine": "TripoSR",
-      "sizeBytes": 29076,
-      "updatedAt": null,
-      "modelUrl": "download/1000977878.glb",
-      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/1000977878.glb",
-      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/1000977878.glb",
-      "thumbUrl": "input/1000977878.png",
-      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/1000977878.png",
-      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/1000977878.glb"
-    },
-    {
       "id": "cat.glb",
       "filename": "cat.glb",
       "name": "cat",
