@@ -25,6 +25,31 @@ on:
         required: false
         type: string
         default: "-1"
+      smooth_iters:
+        description: "UV-safe Taubin smoothing passes (0 = off, 6 = balanced, 12 = extra smooth)"
+        required: false
+        type: string
+        default: "6"
+      color_saturation:
+        description: "Color saturation/vibrance boost (1.0 = raw SF3D, 1.45 = vivid, 1.8 = punchy)"
+        required: false
+        type: string
+        default: "1.45"
+      color_contrast:
+        description: "Albedo contrast multiplier (1.0 = raw, 1.08 = balanced)"
+        required: false
+        type: string
+        default: "1.08"
+      max_metallic:
+        description: "Cap excessive metallic factor (0.18 prevents grey washed-out non-metals; 1.0 = raw)"
+        required: false
+        type: string
+        default: "0.18"
+      min_roughness:
+        description: "Minimum roughness factor (0.48 prevents harsh glare washout; 0.0 = raw)"
+        required: false
+        type: string
+        default: "0.48"
       remove_bg:
         description: "Automatically remove image background (rembg CPU)"
         required: false
@@ -52,7 +77,6 @@ jobs:
   sf3d-cpu:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-
     env:
       HF_HOME: ${{ github.workspace }}/.cache/huggingface_sf3d
       U2NET_HOME: ${{ github.workspace }}/.cache/u2net
@@ -60,7 +84,6 @@ jobs:
       USE_CUDA: "0"
       USE_METAL: "0"
       USE_NATIVE_ARCH: "0"
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -128,6 +151,11 @@ jobs:
           RAW_TEX: ${{ inputs.texture_resolution }}
           RAW_REMESH: ${{ inputs.remesh_option }}
           RAW_VERTS: ${{ inputs.target_vertex_count }}
+          RAW_SMOOTH: ${{ inputs.smooth_iters }}
+          RAW_SAT: ${{ inputs.color_saturation }}
+          RAW_CONTRAST: ${{ inputs.color_contrast }}
+          RAW_MAX_MET: ${{ inputs.max_metallic }}
+          RAW_MIN_ROUGH: ${{ inputs.min_roughness }}
           RAW_REMOVE_BG: ${{ inputs.remove_bg }}
           RAW_FORCE: ${{ inputs.force_rebuild }}
           RAW_CACHE_ONLY: ${{ inputs.cache_only }}
@@ -135,6 +163,11 @@ jobs:
           export TEXTURE_RESOLUTION="${RAW_TEX:-512}"
           export REMESH_OPTION="${RAW_REMESH:-none}"
           export TARGET_VERTEX_COUNT="${RAW_VERTS:--1}"
+          export SMOOTH_ITERS="${RAW_SMOOTH:-6}"
+          export COLOR_SATURATION="${RAW_SAT:-1.45}"
+          export COLOR_CONTRAST="${RAW_CONTRAST:-1.08}"
+          export MAX_METALLIC="${RAW_MAX_MET:-0.18}"
+          export MIN_ROUGHNESS="${RAW_MIN_ROUGH:-0.48}"
           if [ "$RAW_REMOVE_BG" = "false" ]; then export REMOVE_BG="false"; else export REMOVE_BG="true"; fi
           if [ "$RAW_FORCE" = "true" ]; then export FORCE_REBUILD="true"; else export FORCE_REBUILD="false"; fi
           if [ "$RAW_CACHE_ONLY" = "true" ]; then export CACHE_ONLY="true"; else export CACHE_ONLY="false"; fi
@@ -165,4 +198,3 @@ jobs:
           name: 3d-models-local-sf3d
           path: download/*_sf3d.glb
           if-no-files-found: ignore
-
