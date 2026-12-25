@@ -2,18 +2,32 @@
   "repoUrl": "https://github.com/wb-in/HF_3d",
   "models": [
     {
-      "id": "cat.glb",
-      "filename": "cat.glb",
-      "name": "cat",
-      "engine": "TripoSR",
-      "sizeBytes": 521388,
+      "id": "1000978019_sf3d.glb",
+      "filename": "1000978019_sf3d.glb",
+      "name": "1000978019",
+      "engine": "SF3D",
+      "sizeBytes": 1135220,
       "updatedAt": null,
-      "modelUrl": "download/cat.glb",
-      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/cat.glb",
-      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/cat.glb",
-      "thumbUrl": "input/cat.jpg",
-      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/cat.jpg",
-      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/cat.glb"
+      "modelUrl": "download/1000978019_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/1000978019_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/1000978019_sf3d.glb",
+      "thumbUrl": "input/1000978019.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/1000978019.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/1000978019_sf3d.glb"
+    },
+    {
+      "id": "cat_sf3d.glb",
+      "filename": "cat_sf3d.glb",
+      "name": "cat",
+      "engine": "SF3D",
+      "sizeBytes": 973332,
+      "updatedAt": null,
+      "modelUrl": "download/cat_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/cat_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/cat_sf3d.glb",
+      "thumbUrl": null,
+      "thumbFallbackUrl": null,
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/cat_sf3d.glb"
     }
   ]
 }
