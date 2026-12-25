@@ -51,13 +51,75 @@ def pad_to_square_rgba(img: Image.Image) -> Image.Image:
     return canvas
 
 
-def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, rembg_session) -> Image.Image:
+def isolate_primary_subject(rgba: Image.Image, label_prefix: str = "[sheet-guard]") -> Image.Image:
+    """Detect side-by-side turnaround sheets (e.g. Front + Back) and keep the primary front subject."""
+    arr = np.array(rgba, dtype=np.uint8, copy=True)
+    h, w = arr.shape[:2]
+    alpha_mask = arr[:, :, 3] > 128
+    col_sum = alpha_mask.sum(axis=0)
+    active = col_sum >= max(4, int(h * 0.02))
+
+    runs: list[tuple[int, int]] = []
+    in_run = False
+    start = 0
+    for x in range(w):
+        if active[x] and not in_run:
+            start = x
+            in_run = True
+        elif not active[x] and in_run:
+            runs.append((start, x))
+            in_run = False
+    if in_run:
+        runs.append((start, w))
+
+    merge_gap = max(2, int(w * 0.012))
+    merged: list[tuple[int, int]] = []
+    for r0, r1 in runs:
+        if merged and (r0 - merged[-1][1]) <= merge_gap:
+            merged[-1] = (merged[-1][0], r1)
+        else:
+            merged.append((r0, r1))
+
+    if len(merged) <= 1:
+        return rgba
+
+    scored = [(r0, r1, r1 - r0, int(alpha_mask[:, r0:r1].sum())) for r0, r1 in merged]
+    max_px = max(s[3] for s in scored)
+    significant = [s for s in scored if s[2] >= max(16, int(w * 0.12)) and s[3] >= int(max_px * 0.25)]
+    if len(significant) <= 1:
+        return rgba
+
+    left = significant[0]
+    chosen = left if left[3] >= int(max_px * 0.65) else max(significant, key=lambda s: s[3])
+    pad = max(4, int(w * 0.01))
+    keep0 = max(0, chosen[0] - pad)
+    keep1 = min(w, chosen[1] + pad)
+
+    print(
+        f"  {label_prefix} Detected {len(significant)} separate subjects side-by-side "
+        f"(likely a Front/Back sheet). Isolating x=[{keep0}..{keep1}] so it does not flatten into one slab!"
+    )
+    arr[:, :keep0, 3] = 0
+    arr[:, keep1:, 3] = 0
+    return Image.fromarray(arr, mode="RGBA")
+
+
+def prepare_image(
+    image_path: Path,
+    remove_bg: bool,
+    crop_sheet_front: bool,
+    foreground_ratio: float,
+    rembg_session,
+) -> Image.Image:
     from sf3d.utils import remove_background, resize_foreground
 
     with Image.open(image_path) as opened:
         img = opened.copy().convert("RGBA")
 
     if not remove_bg:
+        alpha = np.array(img)[..., 3]
+        if crop_sheet_front and np.any(alpha < 250) and np.any(alpha > 0):
+            img = isolate_primary_subject(img)
         return pad_to_square_rgba(img)
 
     rgba = remove_background(img, rembg_session)
@@ -70,6 +132,9 @@ def prepare_image(image_path: Path, remove_bg: bool, foreground_ratio: float, re
             f"Background removal produced a completely empty mask for '{image_path.name}'. "
             "Upload a clearer image or run with remove_bg=false."
         )
+
+    if crop_sheet_front:
+        rgba = isolate_primary_subject(rgba)
 
     clamped_ratio = max(0.5, min(0.95, float(foreground_ratio)))
     return resize_foreground(rgba, clamped_ratio)
@@ -390,7 +455,25 @@ def refine_sf3d_mesh_uv_safe(
     if clamped_iters > 0:
         w_verts = _taubin_smooth_welded(w_verts, w_faces, clamped_iters, bbox_diag)
         verts = w_verts[inv]
-        print(f"  [math-3d] UV-safe Taubin smoothing completed ({clamped_iters} iters, anti-shrink clamped)")
+        # Re-drop any tiny sliver triangles introduced by smoothing
+        v0p = verts[faces[:, 0]]
+        v1p = verts[faces[:, 1]]
+        v2p = verts[faces[:, 2]]
+        cp = np.cross(v1p - v0p, v2p - v0p)
+        a2p = np.einsum("ij,ij->i", cp, cp)
+        keep_post = a2p > 1e-15
+        dropped_post = int((~keep_post).sum())
+        if dropped_post > 0 and keep_post.any():
+            faces = faces[keep_post]
+            verts, faces, uvs = _compact_mesh(verts, faces, uvs)
+            w_verts, inv = _weld_vertices(verts, weld_tol)
+            w_faces = inv[faces]
+        print(f"  [math-3d] UV-safe Taubin smoothing ({clamped_iters} iters, dropped {dropped_post} post-smooth slivers)")
+
+    # Floor-snap minY -> 0 for clean game-engine import
+    min_y = float(verts[:, 1].min())
+    verts[:, 1] -= min_y
+    w_verts[:, 1] -= min_y
 
     # 4. Verified outward winding (protects against blind invert() inside SF3D)
     signed_vol, out_ratio = _compute_signed_volume_and_outward(w_verts, w_faces)
@@ -453,7 +536,8 @@ def main() -> int:
     parser.add_argument("--color-saturation", type=float, default=float(os.environ.get("COLOR_SATURATION", "1.45")))
     parser.add_argument("--color-contrast", type=float, default=float(os.environ.get("COLOR_CONTRAST", "1.08")))
     parser.add_argument("--color-brightness", type=float, default=float(os.environ.get("COLOR_BRIGHTNESS", "1.04")))
-    parser.add_argument("--max-metallic", type=float, default=float(os.environ.get("MAX_METALLIC", "0.18")))
+    parser.add_argument("--max-metallic", type=float, default=float(os.environ.get("MAX_METALLIC", "0.22")))
+    parser.add_argument("--crop-sheet", default=os.environ.get("CROP_SHEET_FRONT", "true"))
     parser.add_argument("--min-roughness", type=float, default=float(os.environ.get("MIN_ROUGHNESS", "0.48")))
     parser.add_argument("--remove-bg", default=os.environ.get("REMOVE_BG", "true"))
     parser.add_argument("--force", default=os.environ.get("FORCE_REBUILD", "false"))
@@ -541,6 +625,7 @@ def main() -> int:
     print(f"SF3D model loaded in {time.time() - t_load:.1f}s")
 
     remove_bg = parse_bool(args.remove_bg, default=True)
+    crop_sheet = parse_bool(args.crop_sheet, default=True)
     rembg_session = None
     if remove_bg or cache_only:
         import rembg
@@ -569,7 +654,7 @@ def main() -> int:
             f"(tex={tex_res}, remesh={args.remesh_option}, smooth={args.smooth_iters}, sat={color_sat:.2f}x)"
         )
         try:
-            image = prepare_image(img, remove_bg, args.foreground_ratio, rembg_session)
+            image = prepare_image(img, remove_bg, crop_sheet, args.foreground_ratio, rembg_session)
             with torch.no_grad():
                 raw_mesh, _glob_dict = model.run_image(
                     [image],
