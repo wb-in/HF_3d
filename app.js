@@ -66,6 +66,8 @@
   const sf3dOptionsRow = document.getElementById("sf3dOptionsRow");
   const sf3dTexRes = document.getElementById("sf3dTexRes");
   const sf3dRemesh = document.getElementById("sf3dRemesh");
+  const sf3dColorBoost = document.getElementById("sf3dColorBoost");
+  const removeBgChk = document.getElementById("removeBgChk");
   const uploadProgressWrap = document.getElementById("uploadProgressWrap");
   const uploadProgressLabel = document.getElementById("uploadProgressLabel");
   const uploadProgressPct = document.getElementById("uploadProgressPct");
@@ -524,7 +526,8 @@
       await API.dispatchWorkflow("local-cpu-sf3d.yml", {
         texture_resolution: sf3dTexRes.value || "512",
         remesh_option: sf3dRemesh.value || "none",
-        remove_bg: "true",
+        color_saturation: (sf3dColorBoost && sf3dColorBoost.value) || "1.45",
+        remove_bg: !removeBgChk || removeBgChk.checked ? "true" : "false",
         force_rebuild: forceRebuild ? "true" : "false",
         cache_only: "false",
       });
@@ -544,9 +547,9 @@
     try {
       await API.dispatchWorkflow("local-cpu-3d.yml", {
         mc_resolution: "192",
-        remove_bg: "true",
+        remove_bg: !removeBgChk || removeBgChk.checked ? "true" : "false",
         simplify_mesh: "true",
-        target_faces: "10000",
+        target_faces: "20000",
         force_rebuild: "false",
         cache_only: "false",
       });
@@ -1033,7 +1036,8 @@
         await API.dispatchWorkflow("local-cpu-sf3d.yml", {
           texture_resolution: sf3dTexRes.value || "512",
           remesh_option: sf3dRemesh.value || "none",
-          remove_bg: "true",
+          color_saturation: (sf3dColorBoost && sf3dColorBoost.value) || "1.45",
+          remove_bg: !removeBgChk || removeBgChk.checked ? "true" : "false",
           force_rebuild: "false",
           cache_only: "false",
         });
