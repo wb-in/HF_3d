@@ -501,14 +501,6 @@
       sf3dBtn.addEventListener("click", function () { triggerSf3d(false); });
       actions.appendChild(sf3dBtn);
 
-      const tripoBtn = document.createElement("button");
-      tripoBtn.type = "button";
-      tripoBtn.className = "mini-btn";
-      tripoBtn.textContent = "TripoSR";
-      tripoBtn.title = "Run TripoSR CPU workflow";
-      tripoBtn.addEventListener("click", function () { triggerTripoSr(); });
-      actions.appendChild(tripoBtn);
-
       card.appendChild(thumb);
       card.appendChild(body);
       card.appendChild(actions);
@@ -535,28 +527,6 @@
       setTimeout(refreshJobs, 3000);
     } catch (err) {
       toast("Failed to start SF3D: " + err.message, "error");
-    }
-  }
-
-  async function triggerTripoSr() {
-    if (!authUser) {
-      openModal(tokenModal);
-      toast("Connect your GitHub token to run TripoSR.", "error");
-      return;
-    }
-    try {
-      await API.dispatchWorkflow("local-cpu-3d.yml", {
-        mc_resolution: "192",
-        remove_bg: !removeBgChk || removeBgChk.checked ? "true" : "false",
-        simplify_mesh: "true",
-        target_faces: "20000",
-        force_rebuild: "false",
-        cache_only: "false",
-      });
-      toast("Started TripoSR generation job!", "success");
-      setTimeout(refreshJobs, 3000);
-    } catch (err) {
-      toast("Failed to start TripoSR: " + err.message, "error");
     }
   }
 
@@ -1021,10 +991,7 @@
 
     try {
       const buf = new Uint8Array(await selectedUploadFile.arrayBuffer());
-      const commitMsg =
-        engineChoice === "sf3d"
-          ? "Upload " + remotePath + " via HF_3d Studio [skip-triposr]"
-          : "Upload " + remotePath + " via HF_3d Studio";
+      const commitMsg = "Upload " + remotePath + " via HF_3d Studio [skip-triposr]";
       await API.uploadFileWithProgress(
         remotePath,
         buf,
@@ -1035,9 +1002,8 @@
         }
       );
 
-      if (engineChoice === "both" || engineChoice === "sf3d") {
-        uploadProgressLabel.textContent =
-          engineChoice === "sf3d" ? "Starting dedicated SF3D job…" : "Starting SF3D alongside TripoSR…";
+      if (engineChoice === "sf3d") {
+        uploadProgressLabel.textContent = "Starting SF3D + Auto HD & Blender job…";
         await API.dispatchWorkflow("local-cpu-sf3d.yml", {
           texture_resolution: sf3dTexRes.value || "512",
           remesh_option: sf3dRemesh.value || "none",
@@ -1048,14 +1014,7 @@
         });
       }
 
-      toast(
-        engineChoice === "sf3d"
-          ? "Uploaded! Dedicated SF3D started (TripoSR skipped)."
-          : engineChoice === "both"
-          ? "Uploaded! TripoSR + SF3D started."
-          : "Uploaded! TripoSR started automatically.",
-        "success"
-      );
+      toast("Uploaded! SF3D job started (auto HD + Blender runs on archive).", "success");
 
       // Reset modal state
       selectedUploadFile = null;

@@ -13,7 +13,7 @@
       <div class="logo" aria-hidden="true">3D</div>
       <div>
         <h1>HF_3d Studio</h1>
-        <p class="subtitle">Image → 3D .GLB · TripoSR &amp; SF3D on GitHub CPU</p>
+        <p class="subtitle">Image → 3D .GLB · SF3D + Auto HD &amp; Blender</p>
       </div>
     </div>
 
@@ -154,7 +154,6 @@
 
         <div id="filterPills" class="filter-pills" role="tablist" aria-label="Filter by engine">
           <button type="button" class="filter-pill active" data-filter="all">All</button>
-          <button type="button" class="filter-pill" data-filter="TripoSR">TripoSR</button>
           <button type="button" class="filter-pill" data-filter="SF3D">SF3D</button>
           <button type="button" class="filter-pill" data-filter="Other">Other</button>
         </div>
@@ -218,20 +217,10 @@
       <div class="field">
         <span class="field-label">3D Engine</span>
         <div class="engine-grid">
-          <label class="engine-card">
-            <input type="radio" name="engineChoice" value="sf3d" />
-            <strong>SF3D only</strong>
-            <small>Dedicated textured PBR · skips TripoSR</small>
-          </label>
           <label class="engine-card active">
-            <input type="radio" name="engineChoice" value="both" checked />
-            <strong>TripoSR + SF3D</strong>
-            <small>Both CPU models in parallel</small>
-          </label>
-          <label class="engine-card">
-            <input type="radio" name="engineChoice" value="triposr" />
-            <strong>TripoSR only</strong>
-            <small>Faster · vertex-colored .glb</small>
+            <input type="radio" name="engineChoice" value="sf3d" checked />
+            <strong>SF3D + Auto Polish</strong>
+            <small>Textured PBR → HD projection → Blender cleanup</small>
           </label>
         </div>
       </div>
