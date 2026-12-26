@@ -128,6 +128,34 @@
       "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/oak_tree_sf3d.glb"
     },
     {
+      "id": "zth_blacksmith_anvil_sf3d.glb",
+      "filename": "zth_blacksmith_anvil_sf3d.glb",
+      "name": "zth_blacksmith_anvil",
+      "engine": "SF3D",
+      "sizeBytes": 1559148,
+      "updatedAt": null,
+      "modelUrl": "download/zth_blacksmith_anvil_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_blacksmith_anvil_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_blacksmith_anvil_sf3d.glb",
+      "thumbUrl": "input/zth_blacksmith_anvil.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/zth_blacksmith_anvil.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/zth_blacksmith_anvil_sf3d.glb"
+    },
+    {
+      "id": "zth_guild_banner_sf3d.glb",
+      "filename": "zth_guild_banner_sf3d.glb",
+      "name": "zth_guild_banner",
+      "engine": "SF3D",
+      "sizeBytes": 535412,
+      "updatedAt": null,
+      "modelUrl": "download/zth_guild_banner_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_guild_banner_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_guild_banner_sf3d.glb",
+      "thumbUrl": "input/zth_guild_banner.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/zth_guild_banner.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/zth_guild_banner_sf3d.glb"
+    },
+    {
       "id": "zth_guild_greatsword_sf3d.glb",
       "filename": "zth_guild_greatsword_sf3d.glb",
       "name": "zth_guild_greatsword",
@@ -156,6 +184,20 @@
       "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/zth_guild_lantern_post_sf3d.glb"
     },
     {
+      "id": "zth_guild_quest_board_sf3d.glb",
+      "filename": "zth_guild_quest_board_sf3d.glb",
+      "name": "zth_guild_quest_board",
+      "engine": "SF3D",
+      "sizeBytes": 1239048,
+      "updatedAt": null,
+      "modelUrl": "download/zth_guild_quest_board_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_guild_quest_board_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_guild_quest_board_sf3d.glb",
+      "thumbUrl": "input/zth_guild_quest_board.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/zth_guild_quest_board.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/zth_guild_quest_board_sf3d.glb"
+    },
+    {
       "id": "zth_rift_dagger_sf3d.glb",
       "filename": "zth_rift_dagger_sf3d.glb",
       "name": "zth_rift_dagger",
@@ -182,6 +224,20 @@
       "thumbUrl": "input/zth_ruin_obelisk.png",
       "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/zth_ruin_obelisk.png",
       "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/zth_ruin_obelisk_sf3d.glb"
+    },
+    {
+      "id": "zth_runic_katana_sf3d.glb",
+      "filename": "zth_runic_katana_sf3d.glb",
+      "name": "zth_runic_katana",
+      "engine": "SF3D",
+      "sizeBytes": 341676,
+      "updatedAt": null,
+      "modelUrl": "download/zth_runic_katana_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_runic_katana_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_runic_katana_sf3d.glb",
+      "thumbUrl": "input/zth_runic_katana.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/zth_runic_katana.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/zth_runic_katana_sf3d.glb"
     },
     {
       "id": "zth_scholar_staff_sf3d.glb",
@@ -224,6 +280,20 @@
       "thumbUrl": "input/zth_wayfarer_bow.png",
       "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/zth_wayfarer_bow.png",
       "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/zth_wayfarer_bow_sf3d.glb"
+    },
+    {
+      "id": "zth_waystone_pillar_sf3d.glb",
+      "filename": "zth_waystone_pillar_sf3d.glb",
+      "name": "zth_waystone_pillar",
+      "engine": "SF3D",
+      "sizeBytes": 830788,
+      "updatedAt": null,
+      "modelUrl": "download/zth_waystone_pillar_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_waystone_pillar_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/zth_waystone_pillar_sf3d.glb",
+      "thumbUrl": "input/zth_waystone_pillar.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/zth_waystone_pillar.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/zth_waystone_pillar_sf3d.glb"
     },
     {
       "id": "zth_woldgate_arch_sf3d.glb",
