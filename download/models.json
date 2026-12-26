@@ -28,6 +28,20 @@
       "thumbUrl": "input/1000978019.png",
       "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/1000978019.png",
       "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/1000978019_sf3d.glb"
+    },
+    {
+      "id": "oak_tree_sf3d.glb",
+      "filename": "oak_tree_sf3d.glb",
+      "name": "oak_tree",
+      "engine": "SF3D",
+      "sizeBytes": 2544424,
+      "updatedAt": null,
+      "modelUrl": "download/oak_tree_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/oak_tree_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/oak_tree_sf3d.glb",
+      "thumbUrl": "input/oak_tree.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/oak_tree.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/oak_tree_sf3d.glb"
     }
   ]
 }
