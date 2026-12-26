@@ -1,0 +1,125 @@
+name: Vault Sync & 24h Cleanup
+
+on:
+  workflow_run:
+    workflows:
+      - "Local CPU 3D (TripoSR)"
+      - "Local CPU 3D (SF3D)"
+    types:
+      - completed
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      run_cleanup:
+        description: "Clear HF_3d assets older than min_age_hours after verifying vault backup"
+        required: false
+        type: boolean
+        default: true
+      min_age_hours:
+        description: "Minimum asset age in hours before auto-clear"
+        required: false
+        type: string
+        default: "24"
+
+concurrency:
+  group: vault-sync-cleanup
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync-and-cleanup:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check VAULT_TOKEN secret
+        id: guard
+        env:
+          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+        run: |
+          if [ -z "$VAULT_TOKEN" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "VAULT_TOKEN is not configured in wb-in/HF_3d Secrets yet. Skipping vault sync safely."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout HF_3d (full history for exact 24h age check)
+        if: steps.guard.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          path: factory
+
+      - name: Checkout private Open_Asset vault
+        if: steps.guard.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: wb-in/Open_Asset
+          token: ${{ secrets.VAULT_TOKEN }}
+          path: _vault
+
+      - name: Set up Python 3.11
+        if: steps.guard.outputs.ready == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install preview render dependencies
+        if: steps.guard.outputs.ready == 'true'
+        run: pip install --quiet numpy pillow
+
+      - name: Backup assets, render 4-angle preview.jpg & run safe 24h cleanup
+        if: steps.guard.outputs.ready == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CLEANUP: ${{ inputs.run_cleanup }}
+          INPUT_AGE: ${{ inputs.min_age_hours }}
+        run: |
+          CLEAN_FLAG=""
+          AGE_HOURS="24"
+          if [ -n "$INPUT_AGE" ]; then AGE_HOURS="$INPUT_AGE"; fi
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            CLEAN_FLAG="--cleanup"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CLEANUP" = "true" ]; then
+            CLEAN_FLAG="--cleanup"
+          fi
+          echo "Running vault_sync.py (cleanup='$CLEAN_FLAG', min_age_hours=$AGE_HOURS)"
+          python _vault/scripts/vault_sync.py \
+            --factory-dir factory \
+            --vault-dir _vault \
+            --min-age-hours "$AGE_HOURS" \
+            $CLEAN_FLAG
+
+      - name: Push backed-up assets & previews to Open_Asset (25s cooldown)
+        if: steps.guard.outputs.ready == 'true'
+        working-directory: _vault
+        run: |
+          git config user.name "Tamal Mitra Bot"
+          git config user.email "tamalmitra1@gmail.com"
+          git add assets/
+          if ! git diff --cached --quiet; then
+            sleep 25
+            git commit -m "Auto-archive 3D assets, sources & preview.jpg from HF_3d"
+            git push origin main
+          else
+            echo "Open_Asset already up to date."
+          fi
+
+      - name: Push safe 24h cleanup to HF_3d (25s cooldown)
+        if: steps.guard.outputs.ready == 'true'
+        working-directory: factory
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A input/ download/
+          if ! git diff --cached --quiet; then
+            sleep 25
+            git commit -m "Auto-clear verified assets older than 24h [skip-triposr]"
+            git pull --rebase --autostash origin main || true
+            git push origin main
+          else
+            echo "No HF_3d files eligible for 24h cleanup."
+          fi
