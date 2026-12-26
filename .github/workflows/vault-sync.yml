@@ -3,7 +3,6 @@ name: Vault Sync & 24h Cleanup
 on:
   workflow_run:
     workflows:
-      - "Local CPU 3D (TripoSR)"
       - "Local CPU 3D (SF3D)"
     types:
       - completed
@@ -33,6 +32,7 @@ jobs:
   sync-and-cleanup:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Check VAULT_TOKEN secret
         id: guard
@@ -71,7 +71,7 @@ jobs:
         if: steps.guard.outputs.ready == 'true'
         run: pip install --quiet numpy pillow
 
-      - name: Backup assets, render 4-angle preview.jpg & run safe 24h cleanup
+      - name: Backup assets, HD projection, Blender polish, preview.jpg & safe 24h cleanup
         if: steps.guard.outputs.ready == 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -87,13 +87,9 @@ jobs:
             CLEAN_FLAG="--cleanup"
           fi
           echo "Running vault_sync.py (cleanup='$CLEAN_FLAG', min_age_hours=$AGE_HOURS)"
-          python _vault/scripts/vault_sync.py \
-            --factory-dir factory \
-            --vault-dir _vault \
-            --min-age-hours "$AGE_HOURS" \
-            $CLEAN_FLAG
+          python _vault/scripts/vault_sync.py             --factory-dir factory             --vault-dir _vault             --min-age-hours "$AGE_HOURS"             $CLEAN_FLAG
 
-      - name: Push backed-up assets & previews to Open_Asset (25s cooldown)
+      - name: Push backed-up assets, HD/Blender models & previews to Open_Asset (25s cooldown)
         if: steps.guard.outputs.ready == 'true'
         working-directory: _vault
         run: |
@@ -102,7 +98,7 @@ jobs:
           git add assets/
           if ! git diff --cached --quiet; then
             sleep 25
-            git commit -m "Auto-archive 3D assets, sources & preview.jpg from HF_3d"
+            git commit -m "Auto-archive SF3D, HD, Blender-polished GLBs & previews"
             git push origin main
           else
             echo "Open_Asset already up to date."
@@ -117,7 +113,7 @@ jobs:
           git add -A input/ download/
           if ! git diff --cached --quiet; then
             sleep 25
-            git commit -m "Auto-clear verified assets older than 24h [skip-triposr]"
+            git commit -m "Auto-clear verified assets older than 24h [skip ci]"
             git pull --rebase --autostash origin main || true
             git push origin main
           else
