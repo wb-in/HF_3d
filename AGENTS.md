@@ -15,3 +15,13 @@
 7. **Automatic Post-Processing:**
    - After SF3D succeeds, `vault-sync.yml` automatically runs proprietary HD texture projection, headless **Blender auto-polish** (`*_sf3d_game.glb`), 4-angle `preview.jpg`, and safe 24h cleanup using `wb-in/Open_Asset/scripts/`.
    - Full internal instructions live privately in `wb-in/Open_Asset/.internal/AGENTS.md`.
+
+## Generation Limit (mandatory)
+- At most **6 new models per run**. `guard.py` blocks larger runs before SF3D is set up.
+- Do not raise, bypass or remove the limit unless the repo owner asks.
+- If blocked, tell the owner the message. Do not delete files to get past it.
+- Start runs by hand. No loops, parallel runs or extra accounts.
+
+## Making a better model
+- Use a clear 3/4 view (single subject, plain background) with `crop_sheet_front` off.
+- SF3D has no seed: vary the input image (angle, margin, sharpness), not the run count.

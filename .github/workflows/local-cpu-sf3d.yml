@@ -95,6 +95,12 @@ jobs:
         with:
           ref: main
 
+      - name: Generation limit guard
+        if: inputs.cache_only != true
+        env:
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
+        run: python3 guard.py
+
       - name: Ensure sufficient free disk space for SF3D cache
         run: |
           AVAIL_GB=$(df -BG --output=avail "$GITHUB_WORKSPACE" | tail -n 1 | tr -dc '0-9')

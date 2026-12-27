@@ -65,3 +65,7 @@ Orthographic 4x2 character turnaround model sheet of [YOUR SUBJECT], clean flat 
 3. To pre-warm the CPU cache: open **Actions → Local CPU 3D (SF3D) → Run workflow**, enable **`cache_only`**, and run once.
 
 > **Copyright:** Pipeline engineering & assets archived in `wb-in/Open_Asset` are **© 2026 Tamal Mitra — All Rights Reserved**.
+
+## Generation limit
+Each run can build up to **6 new models**. A larger run stops with a `BLOCKED` message.
+For better depth, use a 3/4 view of your subject and turn `crop_sheet_front` off.
