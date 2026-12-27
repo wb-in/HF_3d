@@ -1,26 +1,67 @@
-# HF_3d — Cached Local CPU 3D (TripoSR + SF3D) + HF Heavy Fallback
+# HF_3d — SF3D 3D Asset Factory (with Auto Optimization)
 
-This repository has **three workflows**:
+Upload an image to **`input/`** and run **`Local CPU 3D (SF3D)`**.
+When SF3D finishes, **`Vault Sync & 24h Cleanup`** runs automatically and saves every finished tier into `wb-in/Open_Asset/assets/<name>/`:
 
-1. **`Local CPU 3D (TripoSR)`** *(automatic on upload to `input/`)*
-   - Runs **TripoSR** (`stabilityai/TripoSR`, MIT, **ungated**) 100% locally inside GitHub Actions CPU.
-   - Replaces `torchmcubes` with prebuilt `scikit-image` marching cubes (no C++/CUDA compile errors).
-   - Outputs vertex-colored `<name>.glb` into **`download/`** (with optional mobile triangle reduction via `fast-simplification`).
-   - Caches source, pip wheels, `model.ckpt` (~1.6 GB), and `u2net.onnx` (~0.17 GB) in GitHub's 10 GB Actions cache.
+1. **`<name>_sf3d.glb`** — Raw Stable Fast 3D output
+2. **`<name>_sf3d_hd.glb`** — Crisp HD texture projection (single-view OR **full 6-view** for turnaround sheets!)
+3. **`<name>_sf3d_game.glb`** — Headless **Blender 5.0.1** polish (hole-free cleanup, grounded floor pivot, max 15,000 tris, soft Ambient Occlusion crevice shadows)
+4. **`<name>_sf3d_mobile.glb`** — **Meshoptimizer `gltfpack`** compressed mobile copy (~5–6× smaller, for Unity/Godot/Unreal/web)
+5. **`preview.jpg`** — Smooth 4-angle preview image (`FRONT`, `HERO 3/4`, `RIGHT`, `BACK`)
 
-2. **`Local CPU 3D (SF3D)`** *(manual Run workflow)*
-   - Runs **Stable Fast 3D** (`stabilityai/stable-fast-3d`) 100% locally inside GitHub Actions CPU (`SF3D_USE_CPU=1`).
-   - Compiles pure-CPU OpenMP `texture_baker` & `uv_unwrapper` once with `USE_NATIVE_ARCH=0` and caches the entire `.sf3d_venv` + weights (`model.safetensors` ~3.8 GB + `facebook/dinov2-large` ~1.2 GB + `u2net.onnx`) in GitHub's 10 GB Actions cache for fast repeat runs.
-   - Outputs textured, UV-unwrapped `<name>_sf3d.glb` into **`download/`**.
-   - **One-time setup required for SF3D (gated model):**
-     1. Log in to Hugging Face and click **Agree and access repository** at `https://huggingface.co/stabilityai/stable-fast-3d`.
-     2. Add your Hugging Face **Read** token under **Settings → Secrets and variables → Actions → `HF_TOKEN`**.
+> Old **TripoSR** has been removed; this pipeline is now **SF3D-only**.
 
-3. **`HF Heavy 3D (ZeroGPU)`** *(manual Run workflow)*
-   - Calls live public Hugging Face ZeroGPU Spaces (`hunyuan21`, `triposg`, or `triposr` mirror) for heavier textured PBR assets.
+---
 
-## How to Pre-Warm Both Caches
-1. **TripoSR:** Open **Actions → Local CPU 3D (TripoSR) → Run workflow**, check **`cache_only`**, and run.
-2. **SF3D:** (After accepting the HF license and adding `HF_TOKEN`) Open **Actions → Local CPU 3D (SF3D) → Run workflow**, check **`cache_only`**, and run.
+## Best Results: Feed a Clean 6-View Turnaround Sheet (Option A)
 
-> Why Actions Cache instead of committing weights directly to git? GitHub rejects regular files over 100 MB (`TripoSR` is ~1.6 GB and `SF3D` is ~3.8 GB). Note that GitHub's Actions cache holds up to 10 GB compressed and evicts entries unused for 7 days.
+You can upload **either**:
+- **Single image** (e.g. `goblin_king.png`) — fast, sharp front view; SF3D guesses the back.
+- **6-view turnaround sheet** (e.g. `dragon_mv_sheet.png`) — **best quality from every angle!** Our pipeline automatically:
+  1. Crops the **top-left `FRONT`** panel for SF3D to build the 3D shape.
+  2. Splits **`FRONT`**, **`LEFT`**, **`RIGHT`**, **`BACK`**, **`TOP`**, and **`BOTTOM`** cleanly (stripping text captions & thin divider lines).
+  3. Paints **all 6 real views** onto the 3D model's `1024×1024` texture (automatically checking left/right & top/bottom orientation so swapped labels never paint backwards!).
+  4. Runs Blender polish + soft AO + `gltfpack` compression + smooth preview render.
+
+### Example: Good 6-View Turnaround Sheet (Demo)
+
+![Good 6-View Turnaround Sheet Demo](docs/turnaround_demo.png)
+
+### Required Layout (4 Columns × 2 Rows, Landscape ~16:9)
+
+```text
++---------------+---------------+---------------+---------------+
+|  FRONT VIEW   | LEFT PROFILE  | RIGHT PROFILE |   BACK VIEW   |
++---------------+---------------+---------------+---------------+
+|   TOP VIEW    |  BOTTOM VIEW  | 3/4 (ignored) | Callouts (ign)|
++---------------+---------------+---------------+---------------+
+```
+
+| ✅ DO (Max Results) | ❌ DON'T (Hurts 3D Quality) |
+|---|---|
+| Pure white or clean light flat studio background | Dark scenes, room backgrounds, or **angled mirror-room photos** |
+| Straight **orthographic** views (no camera tilt/perspective) | Tilted dramatic camera angles or cropped wings/horns |
+| Same exact pose & proportions in every panel | Different wing positions or head angles per panel |
+| Keep text labels cleanly **below** each panel | Text labels overlapping claws, wings, or tails |
+| Matte-satin painted look (clear colors, soft lighting) | Blinding white glare spots, smoke, fire particles, or ground clutter |
+| Use `_sheet` in filename (e.g. `my_boss_sheet.png`) | Uploading tiny blurry thumbnails (`< 700px` wide) |
+
+### Copy-Paste Prompt for Generating Turnaround Sheets
+
+```text
+Orthographic 4x2 character turnaround model sheet of [YOUR SUBJECT], clean flat light-gray/white studio background (#F2F4F7), subtle thin grid dividers. Top row left-to-right: FRONT VIEW, LEFT PROFILE, RIGHT PROFILE, BACK VIEW. Bottom row left-to-right: TOP VIEW (DORSAL), BOTTOM VIEW (VENTRAL), 3/4 PERSPECTIVE, DETAIL CALLOUTS. Identical neutral standing pose, exact matching proportions, horns, wings, and tail across every orthographic view. Short small text labels strictly below each subject (never touching the body). Stylized hand-painted game-ready PBR matte-satin texture, zero harsh white glare, zero smoke, zero fire particles, zero floor shadows. 16:9 landscape high resolution.
+```
+
+> **Honest note:** SF3D itself only reads the single **FRONT** panel to build the 3D shape; the other 5 views sharpen and correct **every side's texture** (`FRONT`, `LEFT`, `RIGHT`, `BACK`, `TOP`, `BOTTOM`). For true AI multi-view *shape* fusion from all angles, a GPU-based generator (e.g. Hunyuan3D-2 Multi-View / InstantMesh / Unique3D) is required.
+
+---
+
+## Quick Setup (One-Time)
+
+1. Accept the gated model license at `https://huggingface.co/stabilityai/stable-fast-3d`.
+2. Add GitHub Secrets under **Settings → Secrets and variables → Actions**:
+   - **`HF_TOKEN`**: Hugging Face Read token (for SF3D weights).
+   - **`VAULT_TOKEN`**: Fine-grained GitHub token scoped to `wb-in/Open_Asset` (`Contents: Read and write`).
+3. To pre-warm the CPU cache: open **Actions → Local CPU 3D (SF3D) → Run workflow**, enable **`cache_only`**, and run once.
+
+> **Copyright:** Pipeline engineering & assets archived in `wb-in/Open_Asset` are **© 2026 Tamal Mitra — All Rights Reserved**.

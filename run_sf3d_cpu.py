@@ -107,6 +107,49 @@ def isolate_primary_subject(rgba: Image.Image, label_prefix: str = "[sheet-guard
     return Image.fromarray(arr, mode="RGBA")
 
 
+
+def crop_turnaround_front(img: Image.Image, image_name: str = "") -> Image.Image:
+    """If input is a wide 4x2 orthographic turnaround sheet, isolate its top-left FRONT panel."""
+    w, h = img.size
+    if w < int(h * 1.45) or w < 700 or h < 400:
+        return img
+    arr = np.array(img.convert("RGB"))
+    border = np.concatenate(
+        [arr[:8, :].reshape(-1, 3), arr[-8:, :].reshape(-1, 3), arr[:, :8].reshape(-1, 3), arr[:, -8:].reshape(-1, 3)],
+        axis=0,
+    )
+    bg = np.median(border, axis=0)
+    is_light_studio = float(bg.mean()) >= 185 and float(np.ptp(bg)) <= 35
+    name_hint = any(k in image_name.lower() for k in ("sheet", "turnaround", "multiview", "ortho"))
+    if not is_light_studio:
+        return img
+
+    # Detect horizontal gap near middle (between top row and bottom row).
+    diff = np.abs(arr.astype(np.int16) - bg.astype(np.int16)).max(axis=2)
+    sat = np.ptp(arr.astype(np.int16), axis=2)
+    fg = ~((diff < 20) | ((sat < 14) & (arr.mean(axis=2) > 195)))
+    row_mean = fg.mean(axis=1)
+    y_lo, y_hi = int(h * 0.44), int(h * 0.56)
+    y_split = y_lo + int(np.argmin(row_mean[y_lo:y_hi]))
+    top_col = fg[:y_split, :].mean(axis=0)
+    x_lo, x_hi = int(w * 0.21), int(w * 0.29)
+    x_split = x_lo + int(np.argmin(top_col[x_lo:x_hi]))
+
+    # Require a quiet gap separating top/bottom & col1/col2 before auto-cropping non-hinted images.
+    if not name_hint and (row_mean[y_split] > 0.08 or top_col[x_split] > 0.08):
+        return img
+
+    px = max(4, int(x_split * 0.03))
+    py = max(4, int(y_split * 0.03))
+    py_bot = max(py, int(y_split * 0.14))
+    crop = img.crop((px, py, x_split - px, y_split - py_bot))
+    print(
+        f"  [Turnaround Sheet] Detected 4x2 grid in '{image_name}' ({w}x{h}) -> "
+        f"isolated FRONT panel ({crop.size[0]}x{crop.size[1]}) for SF3D."
+    )
+    return crop
+
+
 def prepare_image(
     image_path: Path,
     remove_bg: bool,
@@ -118,6 +161,9 @@ def prepare_image(
 
     with Image.open(image_path) as opened:
         img = opened.copy().convert("RGBA")
+
+    if crop_sheet_front:
+        img = crop_turnaround_front(img, image_path.name)
 
     if not remove_bg:
         alpha = np.array(img)[..., 3]
