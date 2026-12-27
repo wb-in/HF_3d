@@ -30,6 +30,20 @@
       "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/dragon_mv_sheet_sf3d.glb"
     },
     {
+      "id": "dragon_three_quarter_sf3d.glb",
+      "filename": "dragon_three_quarter_sf3d.glb",
+      "name": "dragon_three_quarter",
+      "engine": "SF3D",
+      "sizeBytes": 1093940,
+      "updatedAt": null,
+      "modelUrl": "download/dragon_three_quarter_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/dragon_three_quarter_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/dragon_three_quarter_sf3d.glb",
+      "thumbUrl": "input/dragon_three_quarter.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/dragon_three_quarter.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/dragon_three_quarter_sf3d.glb"
+    },
+    {
       "id": "fantasy_dragon_sf3d.glb",
       "filename": "fantasy_dragon_sf3d.glb",
       "name": "fantasy_dragon",
