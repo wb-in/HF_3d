@@ -69,3 +69,6 @@ Orthographic 4x2 character turnaround model sheet of [YOUR SUBJECT], clean flat 
 ## Generation limit
 Each run can build up to **6 new models**. A larger run stops with a `BLOCKED` message.
 For better depth, use a 3/4 view of your subject and turn `crop_sheet_front` off.
+
+## Best input images
+See [docs/INPUT_GUIDE.md](docs/INPUT_GUIDE.md) before adding an image.

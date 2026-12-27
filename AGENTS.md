@@ -8,7 +8,7 @@
 2. **Never commit secrets or API tokens** to any file in this repo.
 3. **Respect push cooldown:** Wait **20–30 seconds** between consecutive pushes to `main`.
 4. **Never delete `download/` or `input/` files manually** unless verified archived in `wb-in/Open_Asset` and older than 24 hours.
-5. **Source image standard (`input/<name>.png`):** Single isolated subject centered on pure flat `#FFFFFF` background, generous margins, straight-on orthographic front elevation, zero drop shadow, zero glass glare, zero text.
+5. **Source image standard (`input/<name>.png`):** Single isolated subject centered on pure flat `#FFFFFF` background, generous margins, 3/4 view for creatures and other deep subjects (front elevation only for flat ones), see `docs/INPUT_GUIDE.md`, zero drop shadow, zero glass glare, zero text.
 6. **Recommended SF3D workflow (`local-cpu-sf3d.yml`):**
    - Use `texture_resolution="512"`, `remesh_option="none"`, `smooth_iters="6"`, `color_saturation="1.45"`, `color_contrast="1.08"`, `max_metallic="0.22"`, `min_roughness="0.48"`.
    - Do not modify or remove the UV gutter bleed / black-triangle healer inside `run_sf3d_cpu.py`.
