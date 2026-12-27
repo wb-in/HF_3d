@@ -156,6 +156,34 @@
       "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/oak_tree_sf3d.glb"
     },
     {
+      "id": "rune_axe_sf3d.glb",
+      "filename": "rune_axe_sf3d.glb",
+      "name": "rune_axe",
+      "engine": "SF3D",
+      "sizeBytes": 692024,
+      "updatedAt": null,
+      "modelUrl": "download/rune_axe_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/rune_axe_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/rune_axe_sf3d.glb",
+      "thumbUrl": "input/rune_axe.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/rune_axe.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/rune_axe_sf3d.glb"
+    },
+    {
+      "id": "rune_sword_sf3d.glb",
+      "filename": "rune_sword_sf3d.glb",
+      "name": "rune_sword",
+      "engine": "SF3D",
+      "sizeBytes": 387264,
+      "updatedAt": null,
+      "modelUrl": "download/rune_sword_sf3d.glb",
+      "fallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/rune_sword_sf3d.glb",
+      "downloadUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/download/rune_sword_sf3d.glb",
+      "thumbUrl": "input/rune_sword.png",
+      "thumbFallbackUrl": "https://raw.githubusercontent.com/wb-in/HF_3d/main/input/rune_sword.png",
+      "githubUrl": "https://github.com/wb-in/HF_3d/blob/main/download/rune_sword_sf3d.glb"
+    },
+    {
       "id": "zth_blacksmith_anvil_sf3d.glb",
       "filename": "zth_blacksmith_anvil_sf3d.glb",
       "name": "zth_blacksmith_anvil",
